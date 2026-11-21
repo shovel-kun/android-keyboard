@@ -327,14 +327,14 @@ class ClipboardLinkPreviewTest {
             """
             {
               "tweet": {
-                "id": "2069500125781565470",
-                "url": "https://x.com/abichungus/status/2069500125781565470",
-                "text": "did u guys know i made a gif version of it",
+                "id": "1234567890123456789",
+                "url": "https://x.com/futo/status/1234567890123456789",
+                "text": "made a gif version of this",
                 "media": {
                   "videos": [
                     {
-                      "url": "https://video.twimg.com/tweet_video/HLhXYqyWcAAgos1.mp4",
-                      "thumbnail_url": "https://pbs.twimg.com/tweet_video_thumb/HLhXYqyWcAAgos1.jpg",
+                      "url": "https://video.twimg.com/tweet_video/AbCdEfGhIjKlMnOp.mp4",
+                      "thumbnail_url": "https://pbs.twimg.com/tweet_video_thumb/AbCdEfGhIjKlMnOp.jpg",
                       "type": "gif"
                     }
                   ]
@@ -345,11 +345,11 @@ class ClipboardLinkPreviewTest {
         )
 
         assertEquals(
-            "https://video.twimg.com/tweet_video/HLhXYqyWcAAgos1.mp4",
+            "https://video.twimg.com/tweet_video/AbCdEfGhIjKlMnOp.mp4",
             manifest?.mediaItems?.single()?.url
         )
         assertEquals(
-            "https://pbs.twimg.com/tweet_video_thumb/HLhXYqyWcAAgos1.jpg",
+            "https://pbs.twimg.com/tweet_video_thumb/AbCdEfGhIjKlMnOp.jpg",
             manifest?.mediaItems?.single()?.thumbnailUrl
         )
     }
@@ -649,12 +649,7 @@ class ClipboardLinkPreviewTest {
             "https://vxtwitter.com/futo/status/1234567890?foo=bar#reply",
             session.textForPaste("https://fixupx.com/futo/status/1234567890?foo=bar#reply")
         )
-        listOf(
-            "hotyurisex.com", "stupidpenisx.com", "mpregx.com", "furryfeetx.com",
-            "skibidix.com", "cunnyx.com", "boypussyx.com", "catgirlsex.com",
-            "yaoisex.com", "gockx.com", "girlcockx.com"
-        )
-            .forEach { host ->
+        PackedTwitterMirrorHosts.forEach { host ->
                 assertEquals(
                     "https://vxtwitter.com/futo/status/1234567890",
                     session.textForPaste("https://$host/futo/status/1234567890")
@@ -702,11 +697,7 @@ class ClipboardLinkPreviewTest {
             "https://x.com/futo/status/1234567890"
         )
 
-        listOf(
-            "hotyurisex.com", "stupidpenisx.com", "mpregx.com", "furryfeetx.com",
-            "skibidix.com", "cunnyx.com", "boypussyx.com", "catgirlsex.com",
-            "yaoisex.com", "gockx.com", "girlcockx.com"
-        )
+        PackedTwitterMirrorHosts
             .flatMap { listOf(it, "www.$it") }
             .forEach { host ->
                 val metadata = ClipboardLinkPreviewFetcher.metadataForSupportedUrl(
@@ -721,7 +712,9 @@ class ClipboardLinkPreviewTest {
             }
         assertEquals(
             null,
-            ClipboardLinkPreviewFetcher.metadataForSupportedUrl("https://skibidix.com/futo")
+            ClipboardLinkPreviewFetcher.metadataForSupportedUrl(
+                "https://${PackedTwitterMirrorHosts.first()}/futo"
+            )
         )
     }
 
@@ -843,19 +836,19 @@ class ClipboardLinkPreviewTest {
     @Test
     fun metadataForSupportedUrl_recognizesNhentaiGalleryUrls() {
         val gallery = ClipboardLinkPreviewFetcher.metadataForSupportedUrl(
-            "https://nhentai.net/g/177013/"
+            "https://nhentai.net/g/421337/"
         )
         val www = ClipboardLinkPreviewFetcher.metadataForSupportedUrl(
-            "https://www.nhentai.net/g/177013"
+            "https://www.nhentai.net/g/421337"
         )
         val page = ClipboardLinkPreviewFetcher.metadataForSupportedUrl(
-            "https://nhentai.net/g/177013/3/?ref=foo"
+            "https://nhentai.net/g/421337/3/?ref=foo"
         )
 
         assertEquals(ClipboardPreviewProvider.NHENTAI, gallery?.provider)
-        assertEquals("https://nhentai.net/g/177013/", gallery?.sourceUrl)
-        assertEquals("177013", gallery?.sourceId)
-        assertEquals("nhentai:177013", gallery?.archiveKey())
+        assertEquals("https://nhentai.net/g/421337/", gallery?.sourceUrl)
+        assertEquals("421337", gallery?.sourceId)
+        assertEquals("nhentai:421337", gallery?.archiveKey())
         assertEquals(gallery, www)
         assertEquals(gallery, page)
     }
@@ -864,7 +857,7 @@ class ClipboardLinkPreviewTest {
     fun metadataForSupportedUrl_ignoresNonGalleryNhentaiUrls() {
         assertEquals(
             null,
-            ClipboardLinkPreviewFetcher.metadataForSupportedUrl("https://nhentai.net/tags/lolicon")
+            ClipboardLinkPreviewFetcher.metadataForSupportedUrl("https://nhentai.net/tags/twintails")
         )
         assertEquals(
             null,
@@ -879,19 +872,19 @@ class ClipboardLinkPreviewTest {
     @Test
     fun metadataForSupportedUrl_recognizesHitomiGalleryUrls() {
         val gallery = ClipboardLinkPreviewFetcher.metadataForSupportedUrl(
-            "https://hitomi.la/galleries/3840444.html"
+            "https://hitomi.la/galleries/4567890.html"
         )
         val reader = ClipboardLinkPreviewFetcher.metadataForSupportedUrl(
-            "https://hitomi.la/reader/3840444.html#5"
+            "https://hitomi.la/reader/4567890.html#5"
         )
         val www = ClipboardLinkPreviewFetcher.metadataForSupportedUrl(
-            "https://www.hitomi.la/galleries/3840444.html"
+            "https://www.hitomi.la/galleries/4567890.html"
         )
 
         assertEquals(ClipboardPreviewProvider.HITOMI, gallery?.provider)
-        assertEquals("https://hitomi.la/galleries/3840444.html", gallery?.sourceUrl)
-        assertEquals("3840444", gallery?.sourceId)
-        assertEquals("hitomi:3840444", gallery?.archiveKey())
+        assertEquals("https://hitomi.la/galleries/4567890.html", gallery?.sourceUrl)
+        assertEquals("4567890", gallery?.sourceId)
+        assertEquals("hitomi:4567890", gallery?.archiveKey())
         assertEquals(gallery, reader)
         assertEquals(gallery, www)
     }
@@ -904,7 +897,7 @@ class ClipboardLinkPreviewTest {
         )
         assertEquals(
             null,
-            ClipboardLinkPreviewFetcher.metadataForSupportedUrl("https://hitomi.la/artist/niyasuke-all.html")
+            ClipboardLinkPreviewFetcher.metadataForSupportedUrl("https://hitomi.la/artist/sampleartist-all.html")
         )
         assertEquals(
             null,
@@ -1200,13 +1193,13 @@ class ClipboardLinkPreviewTest {
               <head>
                 <meta property="og:image" content="//t4.nhentai.net/galleries/9/cover.jpg" />
                 <meta property="og:type" content="article" />
-                <meta property="og:title" content="Eat The Rich!" />
+                <meta property="og:title" content="Sample Title!" />
                 <meta name="twitter:card" content="summary_large_image" />
-                <meta name="twitter:title" content="Eat The Rich!" />
-                <meta name="twitter:description" content="lolicon, catgirl, gymshorts" />
+                <meta name="twitter:title" content="Sample Title!" />
+                <meta name="twitter:description" content="catgirl, gymshorts, twintails" />
                 <meta name="twitter:image" content="//t4.nhentai.net/galleries/9/cover.jpg" />
-                <meta name="description" content="Read and download Eat The Rich!, a hentai doujinshi by koari for free on nhentai." />
-                <meta property="article:published_time" content="2014-06-28T14:12:16Z" />
+                <meta name="description" content="Read and download Sample Title!, a hentai doujinshi by sampleartist for free on nhentai." />
+                <meta property="article:published_time" content="2020-01-01T12:00:00Z" />
               </head>
             </html>
             """.trimIndent()
@@ -1217,16 +1210,16 @@ class ClipboardLinkPreviewTest {
             manifest?.mediaItems?.map { it.url }
         )
         assertEquals("image/jpeg", manifest?.mediaItems?.firstOrNull()?.mimeType)
-        assertEquals("Eat The Rich!", manifest?.snippet)
+        assertEquals("Sample Title!", manifest?.snippet)
         assertEquals(ClipboardPreviewProvider.NHENTAI, manifest?.metadata?.provider)
-        assertEquals("https://nhentai.net/g/177013/", manifest?.metadata?.sourceUrl)
-        assertEquals("177013", manifest?.metadata?.sourceId)
-        assertEquals("Eat The Rich!", manifest?.metadata?.title)
-        assertEquals("koari", manifest?.metadata?.authorName)
-        assertEquals("2014-06-28T14:12:16Z", manifest?.metadata?.createdAt)
+        assertEquals("https://nhentai.net/g/421337/", manifest?.metadata?.sourceUrl)
+        assertEquals("421337", manifest?.metadata?.sourceId)
+        assertEquals("Sample Title!", manifest?.metadata?.title)
+        assertEquals("sampleartist", manifest?.metadata?.authorName)
+        assertEquals("2020-01-01T12:00:00Z", manifest?.metadata?.createdAt)
         assertEquals(1, manifest?.metadata?.imageCount)
         assertEquals(0, manifest?.metadata?.selectedImageIndex)
-        assertEquals(listOf("lolicon", "catgirl", "gymshorts"), manifest?.metadata?.tags)
+        assertEquals(listOf("catgirl", "gymshorts", "twintails"), manifest?.metadata?.tags)
     }
 
     @Test
@@ -1237,7 +1230,7 @@ class ClipboardLinkPreviewTest {
                 """
                 <html>
                   <head>
-                    <meta property="og:title" content="Eat The Rich!" />
+                    <meta property="og:title" content="Sample Title!" />
                     <meta property="og:image" content="//t4.nhentai.net/galleries/9/1.jpg" />
                   </head>
                 </html>
@@ -1262,15 +1255,15 @@ class ClipboardLinkPreviewTest {
     fun parseHitomiGalleryInfo_archivesOnlyTheCover() {
         val manifest = parseHitomiGalleryInfoForTest(
             """
-            var galleryinfo = {"galleryurl":"/galleries/3840444.html","id":3840444,
-            "title":"Koumi-jima 2 & 3","japanese_title":"小見島2&3",
-            "artists":[{"artist":"niyasuke","url":"/artist/niyasuke-all.html"}],
-            "groups":[{"group":"aomizuan","url":"/group/aomizuan-all.html"}],
+            var galleryinfo = {"galleryurl":"/galleries/4567890.html","id":4567890,
+            "title":"Sample Gallery 2 & 3","japanese_title":"サンプル2&3",
+            "artists":[{"artist":"sampleartist","url":"/artist/sampleartist-all.html"}],
+            "groups":[{"group":"samplegroup","url":"/group/samplegroup-all.html"}],
             "tags":[{"tag":"big breasts","female":"1","male":""},{"tag":"big penis","female":"","male":"1"},{"tag":"full color","female":"","male":""}],
-            "language":"japanese","type":"doujinshi","date":"2026-03-15 01:33:00-05","blocked":0,
-            "files":[{"name":"0001_HDYdpYib0AAMvs8.jpg","hasavif":1,"width":1120,"height":840,
-            "hash":"7286a8b5e803b35c9a5b310bb4f807fcc6f09a01c7dd5aa902d69681661539eb"},
-            {"name":"0002_HDYdpYib0AAMvs9.jpg","hash":"0000000000000000000000000000000000000000000000000000000000000abc"}]};
+            "language":"japanese","type":"doujinshi","date":"2020-01-01 01:23:45-05","blocked":0,
+            "files":[{"name":"0001_samplea.jpg","hasavif":1,"width":1120,"height":840,
+            "hash":"d34db33fd34db33fd34db33fd34db33fd34db9eb"},
+            {"name":"0002_sampleb.jpg","hash":"0000000000000000000000000000000000000000000000000000000000000abc"}]};
             """.trimIndent(),
             subdomainTable = setOf(2974)
         )
@@ -1278,19 +1271,19 @@ class ClipboardLinkPreviewTest {
         assertEquals(
             listOf(
                 "https://btn.gold-usergeneratedcontent.net/webpbigtn/b/9e/" +
-                    "7286a8b5e803b35c9a5b310bb4f807fcc6f09a01c7dd5aa902d69681661539eb.webp"
+                    "d34db33fd34db33fd34db33fd34db33fd34db9eb.webp"
             ),
             manifest?.mediaItems?.map { it.url }
         )
         assertEquals("image/webp", manifest?.mediaItems?.firstOrNull()?.mimeType)
-        assertEquals("小見島2&3", manifest?.snippet)
+        assertEquals("サンプル2&3", manifest?.snippet)
         assertEquals(ClipboardPreviewProvider.HITOMI, manifest?.metadata?.provider)
-        assertEquals("https://hitomi.la/galleries/3840444.html", manifest?.metadata?.sourceUrl)
-        assertEquals("3840444", manifest?.metadata?.sourceId)
-        assertEquals("小見島2&3", manifest?.metadata?.title)
-        assertEquals("Koumi-jima 2 & 3", manifest?.metadata?.bodyText)
-        assertEquals("niyasuke", manifest?.metadata?.authorName)
-        assertEquals("2026-03-15 01:33:00-05", manifest?.metadata?.createdAt)
+        assertEquals("https://hitomi.la/galleries/4567890.html", manifest?.metadata?.sourceUrl)
+        assertEquals("4567890", manifest?.metadata?.sourceId)
+        assertEquals("サンプル2&3", manifest?.metadata?.title)
+        assertEquals("Sample Gallery 2 & 3", manifest?.metadata?.bodyText)
+        assertEquals("sampleartist", manifest?.metadata?.authorName)
+        assertEquals("2020-01-01 01:23:45-05", manifest?.metadata?.createdAt)
         assertEquals(1, manifest?.metadata?.imageCount)
         assertEquals(0, manifest?.metadata?.selectedImageIndex)
         assertEquals(
@@ -1305,14 +1298,14 @@ class ClipboardLinkPreviewTest {
             """
             var galleryinfo = {"id":123,"title":"English Only Title",
             "artists":[],"tags":[],"language":"english","type":"manga","date":"2020-01-01 00:00:00-05",
-            "files":[{"name":"1.jpg","hash":"5c363202b3227c196eb8fe4ee5e53d71a7740124f3fa70d83d6759c02c75b359"}]};
+            "files":[{"name":"1.jpg","hash":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}]};
             """.trimIndent()
         )
 
         assertEquals(
             listOf(
-                "https://atn.gold-usergeneratedcontent.net/webpbigtn/9/35/" +
-                    "5c363202b3227c196eb8fe4ee5e53d71a7740124f3fa70d83d6759c02c75b359.webp"
+                "https://atn.gold-usergeneratedcontent.net/webpbigtn/f/de/" +
+                    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.webp"
             ),
             manifest?.mediaItems?.map { it.url }
         )
@@ -1328,7 +1321,7 @@ class ClipboardLinkPreviewTest {
             parseHitomiGalleryInfoForTest(
                 """
                 var galleryinfo = {"id":1,"title":"Removed","blocked":1,
-                "files":[{"name":"1.jpg","hash":"7286a8b5e803b35c9a5b310bb4f807fcc6f09a01c7dd5aa902d69681661539eb"}]};
+                "files":[{"name":"1.jpg","hash":"d34db33fd34db33fd34db33fd34db33fd34db9eb"}]};
                 """.trimIndent()
             )
         )
@@ -1414,8 +1407,8 @@ class ClipboardLinkPreviewTest {
         val reddit = ClipboardLinkPreviewFetcher.metadataForSupportedUrl("https://www.reddit.com/r/futo/comments/abc123/title/")
         val mastodon = ClipboardLinkPreviewFetcher.metadataForSupportedUrl("https://mastodon.social/@futo/1234567890")
         val youtube = ClipboardLinkPreviewFetcher.metadataForSupportedUrl("https://www.youtube.com/embed/dQw4w9WgXcQ")
-        val nhentai = ClipboardLinkPreviewFetcher.metadataForSupportedUrl("https://nhentai.net/g/177013/")
-        val hitomi = ClipboardLinkPreviewFetcher.metadataForSupportedUrl("https://hitomi.la/galleries/3840444.html")
+        val nhentai = ClipboardLinkPreviewFetcher.metadataForSupportedUrl("https://nhentai.net/g/421337/")
+        val hitomi = ClipboardLinkPreviewFetcher.metadataForSupportedUrl("https://hitomi.la/galleries/4567890.html")
 
         assertEquals(ClipboardPreviewProvider.TWITTER, twitter?.provider)
         assertEquals("1234567890", twitter?.sourceId)
@@ -1434,9 +1427,9 @@ class ClipboardLinkPreviewTest {
         assertEquals(ClipboardPreviewProvider.YOUTUBE, youtube?.provider)
         assertEquals("dQw4w9WgXcQ", youtube?.sourceId)
         assertEquals(ClipboardPreviewProvider.NHENTAI, nhentai?.provider)
-        assertEquals("177013", nhentai?.sourceId)
+        assertEquals("421337", nhentai?.sourceId)
         assertEquals(ClipboardPreviewProvider.HITOMI, hitomi?.provider)
-        assertEquals("3840444", hitomi?.sourceId)
+        assertEquals("4567890", hitomi?.sourceId)
     }
 
     @Test

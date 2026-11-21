@@ -32,6 +32,7 @@ class ClipboardUrlCleanerTest {
 
     @Test
     fun siteSpecificRulesKeepFunctionalParametersAndRespectDomainBoundaries() {
+        val mirror = PackedTwitterMirrorHosts.first()
         val cases = mapOf(
             "https://youtu.be/abc?si=tracking&t=30" to "https://youtu.be/abc?t=30",
             "https://www.youtube.com/watch?v=abc&si=tracking&list=xyz&t=30" to "https://www.youtube.com/watch?v=abc&list=xyz&t=30",
@@ -41,10 +42,10 @@ class ClipboardUrlCleanerTest {
             "https://x.com/alice/status/123?s=20&t=abc" to "https://x.com/alice/status/123",
             "https://mobile.twitter.com/alice/status/123?s=20&t=abc" to "https://mobile.twitter.com/alice/status/123",
             "https://fixupx.com/alice/status/123?s=20&t=abc" to "https://fixupx.com/alice/status/123",
-            "https://www.skibidix.com/alice/status/123?s=20" to "https://www.skibidix.com/alice/status/123",
+            "https://www.$mirror/alice/status/123?s=20" to "https://www.$mirror/alice/status/123",
             "https://fixvx.com/about?t=keep" to "https://fixvx.com/about?t=keep",
             "https://x.com/search?q=abc&t=video" to "https://x.com/search?q=abc&t=video",
-            "https://skibidix.com.example.org/status/123?s=20" to "https://skibidix.com.example.org/status/123?s=20",
+            "https://$mirror.example.org/status/123?s=20" to "https://$mirror.example.org/status/123?s=20",
             "https://notyoutube.com/?si=keep" to "https://notyoutube.com/?si=keep",
             "https://youtube.com.example.org/?si=keep" to "https://youtube.com.example.org/?si=keep"
         )

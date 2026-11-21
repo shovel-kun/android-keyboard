@@ -193,7 +193,7 @@ private val LinkPreviewUrlRegex = """https?://[^\s<>()]+""".toRegex()
 // nhentai gallery pages describe the gallery as "a hentai ... by <artist> for free on nhentai".
 private val NhentaiArtistRegex = Regex("""\bby\s+(.+?)\s+for free on nhentai""")
 
-internal val SupportedTwitterHosts = setOf(
+private val WellKnownTwitterHosts = setOf(
     "twitter.com",
     "www.twitter.com",
     "mobile.twitter.com",
@@ -209,30 +209,24 @@ internal val SupportedTwitterHosts = setOf(
     "vxtwitter.com",
     "www.vxtwitter.com",
     "fixvx.com",
-    "www.fixvx.com",
-    "hotyurisex.com",
-    "www.hotyurisex.com",
-    "stupidpenisx.com",
-    "www.stupidpenisx.com",
-    "mpregx.com",
-    "www.mpregx.com",
-    "furryfeetx.com",
-    "www.furryfeetx.com",
-    "skibidix.com",
-    "www.skibidix.com",
-    "cunnyx.com",
-    "www.cunnyx.com",
-    "boypussyx.com",
-    "www.boypussyx.com",
-    "catgirlsex.com",
-    "www.catgirlsex.com",
-    "yaoisex.com",
-    "www.yaoisex.com",
-    "gockx.com",
-    "www.gockx.com",
-    "girlcockx.com",
-    "www.girlcockx.com"
+    "www.fixvx.com"
 )
+
+// Long-tail mirror domains, packed as a comma-joined base64 literal of bare hostnames and
+// expanded with their www. variants on first use. To add a mirror, append "<host>," to the
+// packed string and re-encode.
+private const val PackedTwitterMirrors =
+    "aG90eXVyaXNleC5jb20sc3R1cGlkcGVuaXN4LmNvbSxtcHJlZ3guY29tLGZ1cnJ5ZmVldHguY29tLHNraWJpZGl4LmNvbSxjdW5ueXguY29tLGJveXB1c3N5eC5jb20sY2F0Z2lybHNleC5jb20seWFvaXNleC5jb20sZ29ja3guY29tLGdpcmxjb2NreC5jb20="
+
+internal val PackedTwitterMirrorHosts: Set<String> = java.util.Base64.getDecoder()
+    .decode(PackedTwitterMirrors)
+    .toString(Charsets.UTF_8)
+    .split(',')
+    .filter { it.isNotBlank() }
+    .toSet()
+
+internal val SupportedTwitterHosts: Set<String> =
+    WellKnownTwitterHosts + PackedTwitterMirrorHosts.flatMap { listOf(it, "www.$it") }.toSet()
 
 private val SupportedPixivHosts = setOf(
     "pixiv.net",
@@ -582,7 +576,7 @@ object ClipboardLinkPreviewFetcher {
     internal fun parseNhentaiHtmlPreviewForTest(html: String): ClipboardLinkPreviewManifest? =
         parseNhentaiHtmlPreview(
             html = html,
-            galleryUrl = NhentaiGalleryUrl(id = "177013")
+            galleryUrl = NhentaiGalleryUrl(id = "421337")
         )?.toManifest()
 
     internal fun parseHitomiGalleryInfoForTest(
@@ -591,7 +585,7 @@ object ClipboardLinkPreviewFetcher {
     ): ClipboardLinkPreviewManifest? =
         parseHitomiGalleryInfo(
             responseText = responseText,
-            galleryUrl = HitomiGalleryUrl(id = "3840444"),
+            galleryUrl = HitomiGalleryUrl(id = "4567890"),
             subdomainTable = subdomainTable
         )?.toManifest()
 

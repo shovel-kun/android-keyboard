@@ -869,8 +869,8 @@ class ClipboardArchiveBackfillTest {
 
     @Test
     fun startupPreviewFetchTexts_includesExistingNhentaiAndHitomiLinks() {
-        val nhentaiUrl = "https://nhentai.net/g/177013/"
-        val hitomiUrl = "https://hitomi.la/reader/3840444.html"
+        val nhentaiUrl = "https://nhentai.net/g/421337/"
+        val hitomiUrl = "https://hitomi.la/reader/4567890.html"
         val entries = listOf(nhentaiUrl, hitomiUrl).mapIndexed { index, url ->
             samplePixivEntry().copy(
                 timestamp = index.toLong(),
@@ -886,8 +886,8 @@ class ClipboardArchiveBackfillTest {
             listOf(hitomiUrl, nhentaiUrl),
             startupPreviewFetchTexts(entries, limit = 3)
         )
-        assertTrue(entries[0].matchesDeletedArchiveKey("nhentai:177013"))
-        assertTrue(entries[1].matchesDeletedArchiveKey("hitomi:3840444"))
+        assertTrue(entries[0].matchesDeletedArchiveKey("nhentai:421337"))
+        assertTrue(entries[1].matchesDeletedArchiveKey("hitomi:4567890"))
     }
 
     @Test
