@@ -18,3 +18,4 @@ java/src/org/futo/inputmethod/keyboard/internal/KeyboardTextsTable.java
 java/assets/image-ocr/*.onnx
 java/assets/image-ocr/*.yml
 .kotlin/
+atl/
