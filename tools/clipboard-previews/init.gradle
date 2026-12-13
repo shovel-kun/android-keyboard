@@ -1,0 +1,10 @@
+// Apply only to the app, and only for builds launched with -I.
+beforeProject { project ->
+    if (project == project.rootProject) {
+        project.buildscript.dependencies.add('classpath', 'ee.schimke.composeai:compose-preview-plugin:2.101.0')
+        project.pluginManager.withPlugin('com.android.application') {
+            project.pluginManager.apply('ee.schimke.composeai.preview')
+            project.composePreview.variant.set('unstableDebug')
+        }
+    }
+}

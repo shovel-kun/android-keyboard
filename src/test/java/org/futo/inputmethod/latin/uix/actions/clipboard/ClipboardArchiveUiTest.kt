@@ -13,6 +13,85 @@ import kotlin.io.path.createTempDirectory
 
 class ClipboardArchiveUiTest {
     @Test
+    fun archiveSelectionUsesVisibleOrderAndExcludesHiddenPostsFromBulkActions() {
+        val first = sampleArchive(listOf(savedArchiveMedia())).copy(key = "one", sourceUrl = "https://social.example/1")
+        val second = first.copy(key = "two", sourceUrl = "https://social.example/2")
+        val failed = sampleArchive(listOf(failedArchiveMedia())).copy(key = "three")
+        val keys = setOf(second.key, failed.key, first.key)
+        val selection = ArchiveSelection(listOf(first, second), keys)
+        assertEquals("https://social.example/1\nhttps://social.example/2", selection.links())
+        val downloads = archiveDownloadItems(listOf(first, second, failed), emptyMap(), emptySet())
+        assertTrue(selection.retryable(downloads).isEmpty())
+        assertEquals(setOf(first.key, second.key), ArchiveDeleteRequest(selection.posts).keys)
+        val withFailure = ArchiveSelection(listOf(first, failed), keys)
+        assertEquals(listOf(failed.key), withFailure.retryable(downloads).map { it.archiveKey })
+        assertTrue(withFailure.retryable(downloads.map { it.copy(canRetry = false) }).isEmpty())
+    }
+
+    @Test
+    fun archiveCollageKeepsPageNumbersWhenSavedFilesHaveGaps() {
+        val saved = savedArchiveMedia()
+        val archive = sampleArchive(listOf(
+            saved.copy(sourceIndex = 8, fileName = "last.jpg"),
+            failedArchiveMedia(),
+            saved.copy(sourceIndex = 4, fileName = "middle.jpg"),
+            saved
+        ))
+        val files = listOf(File("saved.jpg"), File("middle.jpg"), File("last.jpg"))
+        assertEquals(
+            listOf(ArchiveTile(0, files[0]), ArchiveTile(1, null), ArchiveTile(2, files[1]), ArchiveTile(3, files[2])),
+            archive.previewTiles(files)
+        )
+    }
+
+    @Test
+    fun missingThumbnailDoesNotShiftTheNextSavedFileToAnEarlierPage() {
+        val first = savedArchiveMedia()
+        val next = first.copy(sourceIndex = 1, fileName = "next.jpg")
+        val file = File("next.jpg")
+        assertEquals(
+            listOf(ArchiveTile(0, null), ArchiveTile(1, file)),
+            sampleArchive(listOf(first, next)).previewTiles(listOf(file))
+        )
+    }
+
+    @Test
+    fun archiveCollagePrioritizesSavedMediaBeyondTheFirstFourPages() {
+        val files = (2..6).map { File("image-$it.jpg") }
+        val archive = sampleArchive(listOf(failedArchiveMedia()) + files.mapIndexed { i, file ->
+            savedArchiveMedia().copy(sourceIndex = i + 2, fileName = file.name)
+        })
+        assertEquals(files.take(4).mapIndexed { i, file -> ArchiveTile(i + 1, file) }, archive.previewTiles(files))
+    }
+
+    @Test
+    fun statusUsesAMissingTileUnlessItWouldCoverTheAlbumOverflowCount() {
+        val saved = ArchiveTile(0, File("saved.jpg"))
+        val missing = ArchiveTile(1, null)
+        assertEquals(1, listOf(saved, missing, saved).statusTileIndex(3))
+        val four = listOf(saved, saved, saved, missing)
+        assertEquals(3, four.statusTileIndex(4))
+        assertNull(four.statusTileIndex(5))
+        assertNull(listOf(saved, saved, saved, saved).statusTileIndex(5))
+    }
+
+    @Test
+    fun galleryStartsAtTappedTileAndTraversesFilteredPostsIncludingEmptyManifests() {
+        val album = sampleArchive(listOf(savedArchiveMedia(), failedArchiveMedia()))
+        val empty = sampleArchive(emptyList()).copy(key = "empty")
+        val single = sampleArchive(listOf(savedArchiveMedia())).copy(key = "single")
+        val posts = listOf(single, album, empty)
+        val session = ArchiveGallerySession(posts.map { it.key }, album.key, 1)
+        val index = ArchiveGalleryIndex(posts)
+        assertEquals(4, index.size)
+        assertEquals(2, index.startPage(session))
+        assertEquals(ArchiveGalleryIndex.Page(single, 0, 0), index.page(0))
+        assertEquals(ArchiveGalleryIndex.Page(album, 1, 0), index.page(1))
+        assertEquals(ArchiveGalleryIndex.Page(album, 1, 1), index.page(2))
+        assertEquals(ArchiveGalleryIndex.Page(empty, 3, 0), index.page(3))
+    }
+
+    @Test
     fun batchOcrEligibilityExcludesCompletedImagesIncludingEmptyResults() {
         val media = savedArchiveMedia()
         val result = ClipboardOcrResult(media.ocrInput()!!, ClipboardOcrModelRevision, 10L)
@@ -73,6 +152,24 @@ class ClipboardArchiveUiTest {
         assertNull(clipboardSelectionText(emptyList()))
         assertNull(clipboardSelectionText(listOf(first, second.copy(text = null, backingFile = "photo.jpg"))))
         assertEquals("first\nline", clipboardSelectionText(listOf(first.copy(previewImageFile = "preview.jpg"))))
+    }
+
+    @Test
+    fun clipFilterCountsMatchEachChoiceWithinTheCurrentSearch() {
+        val clips = listOf(
+            sampleTwitterEntry("1", 1L).copy(text = "Ferry schedule", pinned = true),
+            sampleTwitterEntry("2", 2L).copy(text = "Ferry ticket"),
+            sampleTwitterEntry("3", 3L).copy(text = "Groceries", pinned = true)
+        )
+        val index = buildClipboardSearchIndex(clipboardSearchSource(emptyList(), clips))
+        val results = ClipboardClipResults(clips, index, parseClipboardSearch("ferry"))
+        assertEquals(2, results.counts[ClipboardHistoryFilter.All])
+        assertEquals(1, results.counts[ClipboardHistoryFilter.Pinned])
+        for(filter in ClipboardHistoryFilter.entries) {
+            assertEquals(results.entriesFor(filter).size, results.counts[filter])
+        }
+        val empty = ClipboardClipResults(clips, index, parseClipboardSearch("snowfall"))
+        assertTrue(empty.counts.values.all { it == 0 })
     }
 
     @Test
@@ -717,66 +814,30 @@ class ClipboardArchiveUiTest {
     }
 
     @Test
-    fun scrollControlsVisibleAfterScroll_keepsControlsVisibleAtTop() {
-        val previous = ClipboardScrollControlsPosition(
-            firstVisibleItemIndex = 4,
-            firstVisibleItemScrollOffset = 20
-        )
-        val current = ClipboardScrollControlsPosition(
-            firstVisibleItemIndex = 0,
-            firstVisibleItemScrollOffset = 0
-        )
-
-        assertTrue(scrollControlsVisibleAfterScroll(previous, current, currentlyVisible = false))
+    fun archiveHeader_keepsFiltersThenGridAsSpaceShrinks() {
+        fun actions(slots: Int) = clipboardHeaderActions(slots, archive = true, canToggleGrid = true, downloadCount = 2)
+        assertEquals(ClipboardHeaderActions(true, true, true), actions(3))
+        assertEquals(ClipboardHeaderActions(true, true, false), actions(2))
+        assertEquals(ClipboardHeaderActions(true, false, false), actions(1))
+        assertEquals(ClipboardHeaderActions(false, false, false), actions(0))
     }
 
     @Test
-    fun scrollControlsVisibleAfterScroll_hidesControlsWhenScrollingDown() {
-        val previous = ClipboardScrollControlsPosition(
-            firstVisibleItemIndex = 0,
-            firstVisibleItemScrollOffset = 10
-        )
-        val currentOffsetDown = ClipboardScrollControlsPosition(
-            firstVisibleItemIndex = 0,
-            firstVisibleItemScrollOffset = 40
-        )
-        val currentIndexDown = ClipboardScrollControlsPosition(
-            firstVisibleItemIndex = 1,
-            firstVisibleItemScrollOffset = 0
-        )
-
-        assertFalse(scrollControlsVisibleAfterScroll(previous, currentOffsetDown, currentlyVisible = true))
-        assertFalse(scrollControlsVisibleAfterScroll(previous, currentIndexDown, currentlyVisible = true))
+    fun archiveHeader_singleColumnLeavesRoomForDownloads() {
+        val actions = clipboardHeaderActions(2, archive = true, canToggleGrid = false, downloadCount = 1)
+        assertEquals(ClipboardHeaderActions(true, false, true), actions)
     }
 
     @Test
-    fun scrollControlsVisibleAfterScroll_showsControlsWhenScrollingUp() {
-        val previous = ClipboardScrollControlsPosition(
-            firstVisibleItemIndex = 2,
-            firstVisibleItemScrollOffset = 80
-        )
-        val currentOffsetUp = ClipboardScrollControlsPosition(
-            firstVisibleItemIndex = 2,
-            firstVisibleItemScrollOffset = 20
-        )
-        val currentIndexUp = ClipboardScrollControlsPosition(
-            firstVisibleItemIndex = 1,
-            firstVisibleItemScrollOffset = 120
-        )
-
-        assertTrue(scrollControlsVisibleAfterScroll(previous, currentOffsetUp, currentlyVisible = false))
-        assertTrue(scrollControlsVisibleAfterScroll(previous, currentIndexUp, currentlyVisible = false))
+    fun clipboardHeader_idleDownloadsStayInOverflowEvenWithSpace() {
+        val actions = clipboardHeaderActions(3, archive = true, canToggleGrid = true, downloadCount = 0)
+        assertEquals(ClipboardHeaderActions(true, true, false), actions)
     }
 
     @Test
-    fun scrollControlsVisibleAfterScroll_preservesVisibilityWhenPositionIsUnchanged() {
-        val position = ClipboardScrollControlsPosition(
-            firstVisibleItemIndex = 2,
-            firstVisibleItemScrollOffset = 80
-        )
-
-        assertTrue(scrollControlsVisibleAfterScroll(position, position, currentlyVisible = true))
-        assertFalse(scrollControlsVisibleAfterScroll(position, position, currentlyVisible = false))
+    fun clipsHeader_usesFirstAvailableSpaceForDownloads() {
+        val actions = clipboardHeaderActions(1, archive = false, canToggleGrid = true, downloadCount = 3)
+        assertEquals(ClipboardHeaderActions(false, false, true), actions)
     }
 
     @Test
@@ -795,6 +856,16 @@ class ClipboardArchiveUiTest {
         )
 
         assertEquals("video/mp4", mimeType)
+    }
+
+    @Test
+    fun archiveDownloadPosition_usesRemainingMediaOrderWithoutChangingSourceIndex() {
+        val archive = sampleArchive(listOf(0, 3).map { index ->
+            ClipboardArchiveMedia("https://img.example/$index.jpg", index, status = ClipboardArchiveMediaStatus.Failed)
+        })
+        val items = archiveDownloadItems(listOf(archive), emptyMap(), emptySet())
+        assertEquals(listOf(1, 2), items.map { it.position })
+        assertEquals(listOf(0, 3), items.map { it.sourceIndex })
     }
 
     @Test
@@ -1777,6 +1848,7 @@ class ClipboardArchiveUiTest {
         sourceUrl = "https://img.example/${provider.name}.jpg",
         sourceIndex = 0,
         mediaCount = 1,
+        position = 1,
         provider = provider,
         providerLabel = provider.name,
         title = provider.name,

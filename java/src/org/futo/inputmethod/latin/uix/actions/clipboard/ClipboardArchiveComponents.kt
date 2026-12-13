@@ -3,28 +3,19 @@ package org.futo.inputmethod.latin.uix.actions.clipboard
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,73 +23,78 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SheetState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import org.futo.inputmethod.latin.R
 import java.io.File
+import org.futo.inputmethod.latin.R
 
 private val ClipboardArchiveCardSingleImageMaxHeight = 420.dp
 
-internal data class ArchiveDeleteRequest(val archive: ClipboardLinkArchive)
-
-private sealed interface ClipboardArchiveDetailsTarget {
-    data class Failure(val item: ClipboardArchiveGalleryItem) : ClipboardArchiveDetailsTarget
-    data class ArchiveMetadata(val archive: ClipboardLinkArchive) : ClipboardArchiveDetailsTarget
+internal class ArchiveDeleteRequest(val posts: List<ClipboardLinkArchive>) {
+    constructor(post: ClipboardLinkArchive) : this(listOf(post))
+    val keys = posts.mapTo(mutableSetOf()) { it.key }
 }
 
 @Composable
 internal fun ClipboardArchiveDownloadsScreen(
     items: List<ClipboardArchiveDownloadListItem>,
+    previews: Map<String, List<File>>,
     providerFilter: ClipboardArchiveProviderFilter,
     modifier: Modifier = Modifier,
     onProviderFilterSelected: (ClipboardArchiveProviderFilter) -> Unit,
@@ -109,158 +105,77 @@ internal fun ClipboardArchiveDownloadsScreen(
     onStop: (ClipboardArchiveDownloadListItem) -> Unit,
     onStopAll: (List<ClipboardArchiveDownloadListItem>) -> Unit
 ) {
-    var controlsVisible by remember { mutableStateOf(true) }
-    val listState = rememberLazyListState()
-    val filteredItems = items.filter { it.matchesProviderFilter(providerFilter) }
-    val presentation = archiveDownloadPresentation(filteredItems)
-
-    LaunchedEffect(providerFilter) {
-        controlsVisible = true
-    }
-    rememberArchiveDownloadScrollControlsVisible(
-        state = listState,
-        controlsVisible = controlsVisible,
-        onControlsVisibleChanged = { controlsVisible = it }
-    )
-
-    Column(
-        modifier = modifier.padding(horizontal = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        ClipboardArchiveDownloadControlsVisibility(visible = controlsVisible) {
-            ClipboardArchiveDownloadSummaryPanel(presentation.summary)
-            ClipboardArchiveDownloadProviderFilterRow(
-                providerFilter = providerFilter,
-                onProviderFilterSelected = onProviderFilterSelected
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if(onRetryAll != null) OutlinedButton(
-                    onClick = { onRetryAll(presentation.retryableItems) },
-                    enabled = presentation.retryableItems.isNotEmpty(),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.refresh_cw),
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Box(modifier = Modifier.width(8.dp))
-                    Text(stringResource(R.string.clipboard_history_downloads_retry_all))
-                }
-                OutlinedButton(
-                    onClick = { onStopAll(presentation.activeItems) },
-                    enabled = presentation.activeItems.isNotEmpty(),
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error
-                    )
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.close),
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Box(modifier = Modifier.width(8.dp))
-                    Text(stringResource(R.string.clipboard_history_downloads_stop_all))
+    var removal by remember { mutableStateOf<ClipboardArchiveDownloadListItem?>(null) }
+    removal?.let { item ->
+        AlertDialog(
+            onDismissRequest = { removal = null },
+            title = { Text(stringResource(R.string.clipboard_download_remove_title)) },
+            text = { Text(stringResource(R.string.clipboard_download_remove_body, item.position, item.mediaCount, item.title)) },
+            confirmButton = {
+                ClipboardDeleteButton({ removal = null; onDelete(item) }, enabled = item in items)
+            },
+            dismissButton = {
+                TextButton(onClick = { removal = null }) {
+                    Text(stringResource(R.string.action_clipboard_manager_cancel_action_button))
                 }
             }
-        }
+        )
+    }
+    val filteredItems = items.filter { it.matchesProviderFilter(providerFilter) }
+    if(items.isEmpty()) {
+        ClipboardEmptyState(
+            modifier = modifier, title = stringResource(R.string.clipboard_downloads_empty_title),
+            body = stringResource(R.string.clipboard_history_downloads_empty), icon = R.drawable.clipboard_download
+        )
+        return
+    }
+    val presentation = archiveDownloadPresentation(filteredItems)
 
+    Column(modifier.padding(horizontal = 12.dp)) {
+        ClipboardArchiveDownloadProviderFilterRow(providerFilter, onProviderFilterSelected)
         if(filteredItems.isEmpty()) {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = stringResource(R.string.clipboard_history_downloads_empty),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(16.dp)
-                )
+            ClipboardEmptyState(Modifier.weight(1f), stringResource(R.string.clipboard_downloads_no_matches)) {
+                ClipboardEmptyActions(null) { onProviderFilterSelected(ClipboardArchiveProviderFilter.All) }
             }
         } else {
             val activeTitle = stringResource(R.string.clipboard_history_downloads_section_active)
             val waitingTitle = stringResource(R.string.clipboard_history_downloads_section_waiting)
             val attentionTitle = stringResource(R.string.clipboard_history_downloads_section_attention)
-
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                state = listState,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                archiveDownloadSection(
-                    title = activeTitle,
-                    items = presentation.groups.active,
-                    onRetry = onRetry,
-                    onDelete = onDelete,
-                    onStop = onStop
-                )
-                archiveDownloadSection(
-                    title = waitingTitle,
-                    items = presentation.groups.waiting,
-                    onRetry = onRetry,
-                    onDelete = onDelete,
-                    onStop = onStop
-                )
-                archiveDownloadSection(
-                    title = attentionTitle,
-                    items = presentation.groups.needsAttention,
-                    onRetry = onRetry,
-                    onDelete = onDelete,
-                    onStop = onStop
-                )
+            key(providerFilter) {
+                LazyColumn(Modifier.fillMaxSize()) {
+                    fun section(title: String, group: List<ClipboardArchiveDownloadListItem>) {
+                        if(group.isEmpty()) return
+                        val active = group.filter { it.canStop }
+                        val retryable = group.filter { it.canRetry }
+                        item(key = "section:$title") {
+                            Row(
+                                Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(if(group.size == 1) title else "$title · ${group.size}", Modifier.weight(1f),
+                                    style = MaterialTheme.typography.titleMedium)
+                                if(active.size > 1) TextButton(onClick = { onStopAll(active) }) {
+                                    Text(stringResource(R.string.clipboard_history_downloads_stop_all))
+                                }
+                                if(onRetryAll != null && retryable.size > 1) TextButton(onClick = { onRetryAll(retryable) }) {
+                                    Text(stringResource(R.string.clipboard_history_downloads_retry_all))
+                                }
+                            }
+                        }
+                        items(group, key = { "${it.archiveKey}:${it.sourceIndex}:${it.sourceUrl}" }) { item ->
+                            ClipboardArchiveDownloadRow(
+                                item = item, preview = previews[item.archiveKey]?.firstOrNull(),
+                                onRetry = onRetry?.let { retry -> { retry(item) } },
+                                onDelete = { if(item.mediaCount == 1) onDelete(item) else removal = item },
+                                onStop = { onStop(item) }
+                            )
+                        }
+                    }
+                    section(activeTitle, presentation.groups.active)
+                    section(waitingTitle, presentation.groups.waiting)
+                    section(attentionTitle, presentation.groups.needsAttention)
+                }
             }
-        }
-    }
-}
-
-@Composable
-private fun ClipboardArchiveDownloadControlsVisibility(
-    visible: Boolean,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    AnimatedVisibility(
-        visible = visible,
-        enter = expandVertically(expandFrom = Alignment.Top) + slideInVertically { -it } + fadeIn(),
-        exit = shrinkVertically(shrinkTowards = Alignment.Top) + slideOutVertically { -it } + fadeOut()
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            content()
-        }
-    }
-}
-
-@Composable
-private fun rememberArchiveDownloadScrollControlsVisible(
-    state: LazyListState,
-    controlsVisible: Boolean,
-    onControlsVisibleChanged: (Boolean) -> Unit
-) {
-    var previousPosition by remember(state) {
-        mutableStateOf(
-            ClipboardScrollControlsPosition(
-                firstVisibleItemIndex = state.firstVisibleItemIndex,
-                firstVisibleItemScrollOffset = state.firstVisibleItemScrollOffset
-            )
-        )
-    }
-    val currentPosition = ClipboardScrollControlsPosition(
-        firstVisibleItemIndex = state.firstVisibleItemIndex,
-        firstVisibleItemScrollOffset = state.firstVisibleItemScrollOffset
-    )
-
-    LaunchedEffect(currentPosition, controlsVisible) {
-        val visible = scrollControlsVisibleAfterScroll(previousPosition, currentPosition, controlsVisible)
-        previousPosition = currentPosition
-        if(visible != controlsVisible) {
-            onControlsVisibleChanged(visible)
         }
     }
 }
@@ -270,348 +185,95 @@ private fun ClipboardArchiveDownloadProviderFilterRow(
     providerFilter: ClipboardArchiveProviderFilter,
     onProviderFilterSelected: (ClipboardArchiveProviderFilter) -> Unit
 ) {
-    ClipboardArchiveChipRow(
-        labels = ClipboardArchiveProviderFilter.entries.map { it to it.labelText() },
-        selected = providerFilter,
-        onSelected = onProviderFilterSelected
-    )
-}
-
-private fun androidx.compose.foundation.lazy.LazyListScope.archiveDownloadSection(
-    title: String,
-    items: List<ClipboardArchiveDownloadListItem>,
-    onRetry: ((ClipboardArchiveDownloadListItem) -> Unit)?,
-    onDelete: (ClipboardArchiveDownloadListItem) -> Unit,
-    onStop: (ClipboardArchiveDownloadListItem) -> Unit
-) {
-    if(items.isEmpty()) return
-    item(key = "section:$title") {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall,
-            color = when(items.first().status) {
-                ClipboardArchiveDownloadRowStatus.Active -> MaterialTheme.colorScheme.primary
-                ClipboardArchiveDownloadRowStatus.Waiting -> MaterialTheme.colorScheme.tertiary
-                ClipboardArchiveDownloadRowStatus.Failed -> MaterialTheme.colorScheme.error
-            },
-            modifier = Modifier.padding(top = 8.dp)
-        )
+    ClipboardFilterStrip(ClipboardArchiveProviderFilter.entries, providerFilter) { filter ->
+        ClipboardFilterChip(filter.labelText(), filter == providerFilter, { onProviderFilterSelected(filter) })
     }
-    items(
-        items = items,
-        key = { "${it.archiveKey}:${it.sourceIndex}:${it.sourceUrl}" }
-    ) {
-        ClipboardArchiveDownloadRow(
-            item = it,
-            onRetry = onRetry?.let { retry -> { retry(it) } },
-            onDelete = { onDelete(it) },
-            onStop = { onStop(it) }
-        )
-    }
-}
-
-@Composable
-private fun ClipboardArchiveDownloadSummaryPanel(summary: ClipboardArchiveDownloadSummary) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shape = RoundedCornerShape(8.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier.padding(vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            ClipboardArchiveDownloadSummaryCell(
-                count = summary.activeCount,
-                label = stringResource(R.string.clipboard_history_downloads_summary_active),
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.weight(1f)
-            )
-            ClipboardArchiveDownloadSummaryDivider()
-            ClipboardArchiveDownloadSummaryCell(
-                count = summary.waitingCount,
-                label = stringResource(R.string.clipboard_history_downloads_summary_waiting),
-                color = MaterialTheme.colorScheme.tertiary,
-                modifier = Modifier.weight(1f)
-            )
-            ClipboardArchiveDownloadSummaryDivider()
-            ClipboardArchiveDownloadSummaryCell(
-                count = summary.retryCount,
-                label = stringResource(R.string.clipboard_history_downloads_summary_retry),
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.weight(1f)
-            )
-        }
-    }
-}
-
-@Composable
-private fun ClipboardArchiveDownloadSummaryCell(
-    count: Int,
-    label: String,
-    color: Color,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        Text(
-            text = count.toString(),
-            style = MaterialTheme.typography.headlineSmall,
-            color = color,
-            fontWeight = FontWeight.SemiBold
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-    }
-}
-
-@Composable
-private fun ClipboardArchiveDownloadSummaryDivider() {
-    Box(
-        modifier = Modifier
-            .height(52.dp)
-            .width(1.dp)
-            .background(MaterialTheme.colorScheme.outlineVariant)
-    )
 }
 
 @Composable
 private fun ClipboardArchiveDownloadRow(
     item: ClipboardArchiveDownloadListItem,
+    preview: File?,
     onRetry: (() -> Unit)?,
     onDelete: () -> Unit,
     onStop: () -> Unit
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shape = RoundedCornerShape(8.dp),
-        modifier = Modifier.fillMaxWidth()
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        Box(
+            Modifier.padding(end = 12.dp).size(56.dp).clip(ClipboardTileShape).background(colors.surfaceContainer),
+            contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = item.title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        ClipboardArchiveDownloadProviderIcon(item.provider, item.providerLabel)
-                        Text(
-                            text = item.subtitle ?: item.sourceUrl,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.image),
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = stringResource(
-                                R.string.clipboard_history_downloads_media_position,
-                                item.sourceIndex + 1,
-                                item.mediaCount
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        ClipboardArchiveDownloadStatusPill(item)
-                    }
-                    item.lastAttemptAtEpochMs?.let {
-                        Text(
-                            text = stringResource(
-                                R.string.clipboard_history_downloads_last_attempt,
-                                it.archiveReadableDateTime()
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    item.retryAvailableAtEpochMs?.let {
-                        Text(
-                            text = stringResource(
-                                R.string.clipboard_history_downloads_retry_available,
-                                it.archiveReadableDateTime()
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    item.progress?.let {
-                        Text(
-                            text = archiveDownloadProgressLabel(it),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        ClipboardArchiveDownloadProgressIndicator(it)
-                    }
+            val bitmap = preview?.let { key(it) { rememberClipboardBitmapLoadState(it, null) } }
+            if(bitmap is ClipboardBitmapLoadState.Loaded) {
+                Image(bitmap.bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            } else {
+                val icon = item.provider.providerIconRes()
+                if(icon == R.drawable.link) {
+                    Icon(painterResource(icon), item.providerLabel, Modifier.size(24.dp), tint = colors.onSurfaceVariant)
+                } else {
+                    Image(painterResource(icon), item.providerLabel, Modifier.size(28.dp))
                 }
-                ClipboardArchiveDownloadRowAction(
-                    item = item,
-                    onRetry = onRetry,
-                    onDelete = onDelete,
-                    onStop = onStop
-                )
             }
         }
-    }
-}
-
-@Composable
-private fun ClipboardArchiveDownloadStatusPill(item: ClipboardArchiveDownloadListItem) {
-    val foreground = when(item.status) {
-        ClipboardArchiveDownloadRowStatus.Active -> MaterialTheme.colorScheme.primary
-        ClipboardArchiveDownloadRowStatus.Waiting -> MaterialTheme.colorScheme.tertiary
-        ClipboardArchiveDownloadRowStatus.Failed -> MaterialTheme.colorScheme.error
-    }
-    val label = item.failureSummaryLabelRes
-        ?.takeIf { item.status == ClipboardArchiveDownloadRowStatus.Failed }
-        ?.let { stringResource(it) }
-        ?: item.status.labelText()
-
-    Surface(
-        color = foreground.copy(alpha = 0.16f),
-        contentColor = foreground,
-        border = BorderStroke(1.dp, foreground.copy(alpha = 0.45f)),
-        shape = CircleShape
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
-private fun ClipboardArchiveDownloadProviderIcon(
-    provider: ClipboardPreviewProvider,
-    providerLabel: String
-) {
-    Image(
-        painter = painterResource(provider.providerIconRes()),
-        contentDescription = providerLabel,
-        colorFilter = null,
-        modifier = Modifier.size(22.dp)
-    )
-}
-
-@Composable
-private fun ClipboardArchiveDownloadRowAction(
-    item: ClipboardArchiveDownloadListItem,
-    onRetry: (() -> Unit)?,
-    onDelete: () -> Unit,
-    onStop: () -> Unit
-) {
-    val isActive = item.canStop
-    val enabled = if(isActive) item.canStop else item.canRetry
-    val color = if(isActive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if(isActive || onRetry != null) Surface(
-            color = Color.Transparent,
-            contentColor = color,
-            border = BorderStroke(1.dp, color.copy(alpha = if(enabled) 0.7f else 0.3f)),
-            shape = CircleShape,
-            modifier = Modifier.size(46.dp)
-        ) {
-            IconButton(
-                onClick = if(isActive) onStop else onRetry ?: {},
-                enabled = enabled,
-                modifier = Modifier.fillMaxSize()
-            ) {
-                Icon(
-                    painter = painterResource(if(isActive) R.drawable.close else R.drawable.refresh_cw),
-                    contentDescription = stringResource(
-                        if(isActive) {
-                            R.string.clipboard_history_downloads_stop
-                        } else {
-                            R.string.action_clipboard_manager_retry_preview
-                        }
-                    ),
-                    modifier = Modifier.size(18.dp)
-                )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(item.title, style = MaterialTheme.typography.titleSmall,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val position = if(item.mediaCount > 1) stringResource(
+                R.string.clipboard_archive_media_position, item.position, item.mediaCount
+            ) else null
+            Text(
+                listOfNotNull(item.subtitle?.takeIf { it != item.title }, item.providerLabel).joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                maxLines = 2, overflow = TextOverflow.Ellipsis
+            )
+            if(position != null) Text(position, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            item.progress?.let {
+                Text(archiveDownloadProgressLabel(it), style = MaterialTheme.typography.bodySmall)
+                ClipboardArchiveDownloadProgressIndicator(it)
+            }
+            if(item.status != ClipboardArchiveDownloadRowStatus.Active) {
+                item.failureSummaryLabelRes?.let {
+                    Text(stringResource(it), style = MaterialTheme.typography.bodySmall, color = colors.error)
+                }
+                item.lastAttemptAtEpochMs?.let {
+                    Text(stringResource(R.string.clipboard_history_downloads_last_attempt, it.archiveReadableDateTime()),
+                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                }
+                item.retryAvailableAtEpochMs?.let {
+                    Text(stringResource(R.string.clipboard_history_downloads_retry_available, it.archiveReadableDateTime()),
+                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                }
+            }
+        }
+        if(item.canStop) {
+            IconButton(onClick = onStop) {
+                Icon(painterResource(R.drawable.close), stringResource(R.string.clipboard_history_downloads_stop))
+            }
+        } else if(item.canRetry && onRetry != null) {
+            IconButton(onClick = onRetry) {
+                Icon(painterResource(R.drawable.refresh_cw), stringResource(R.string.clipboard_archive_retry), tint = colors.primary)
             }
         }
         if(item.status == ClipboardArchiveDownloadRowStatus.Failed) {
-            Surface(
-                color = Color.Transparent,
-                contentColor = MaterialTheme.colorScheme.error,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.7f)),
-                shape = CircleShape,
-                modifier = Modifier.size(46.dp)
-            ) {
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.trash),
-                        contentDescription = stringResource(R.string.action_clipboard_manager_remove_item),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+            IconButton(onClick = onDelete) {
+                Icon(painterResource(R.drawable.trash), stringResource(
+                    if(item.mediaCount == 1) R.string.clipboard_archive_delete_post else R.string.action_clipboard_manager_remove_item
+                ),
+                    tint = colors.error)
             }
         }
     }
-}
-
-@Composable
-private fun ClipboardArchiveDownloadRowStatus.labelText(): String = when (this) {
-    ClipboardArchiveDownloadRowStatus.Active -> stringResource(R.string.clipboard_history_downloads_active)
-    ClipboardArchiveDownloadRowStatus.Waiting -> stringResource(R.string.clipboard_history_downloads_waiting)
-    ClipboardArchiveDownloadRowStatus.Failed -> stringResource(R.string.clipboard_history_archive_status_retry)
 }
 
 @Composable
 private fun archiveDownloadProgressLabel(progress: ClipboardArchiveDownloadProgress): String {
     val percent = progress.progressPercent()
-    val completed = formatDownloadBytes(progress.completedBytes)
-    val total = progress.totalBytes?.let(::formatDownloadBytes)
+    val completed = formatClipboardStorageBytes(progress.completedBytes)
+    val total = progress.totalBytes?.let { formatClipboardStorageBytes(it) }
     return when {
         percent != null && total != null -> stringResource(
             R.string.clipboard_history_downloads_progress_known,
@@ -627,13 +289,6 @@ private fun archiveDownloadProgressLabel(progress: ClipboardArchiveDownloadProgr
         else -> stringResource(R.string.clipboard_history_downloads_progress_bytes, completed)
     }
 }
-
-private fun formatDownloadBytes(bytes: Long): String =
-    when {
-        bytes >= 1024L * 1024L -> "${bytes / (1024L * 1024L)} MB"
-        bytes >= 1024L -> "${bytes / 1024L} KB"
-        else -> "$bytes B"
-    }
 
 internal fun shareArchiveMedia(
     context: Context,
@@ -685,8 +340,6 @@ internal fun ClipboardArchiveBackfillStatus(
 @Composable
 internal fun ClipboardImageTaggingStatus(
     state: ClipboardImageTaggingState,
-    eligibleCount: Int,
-    onTagExisting: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     if(state.remainingCount > 0) {
@@ -719,20 +372,6 @@ internal fun ClipboardImageTaggingStatus(
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
         }
-    } else if(eligibleCount > 0) {
-        OutlinedButton(
-            onClick = onTagExisting,
-            modifier = modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 4.dp)
-        ) {
-            Text(
-                stringResource(
-                    R.string.clipboard_history_tag_existing_images,
-                    eligibleCount
-                )
-            )
-        }
     }
 }
 
@@ -745,12 +384,13 @@ internal fun ClipboardArchiveFilterButton(
         BadgedBox(
             badge = {
                 if(filtersActive) {
-                    Badge()
+                    Badge(containerColor = MaterialTheme.colorScheme.primary)
                 }
             }
         ) {
             Icon(
                 painter = painterResource(R.drawable.clipboard_filter),
+                tint = if(filtersActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 contentDescription = stringResource(R.string.clipboard_history_archive_filter_open)
             )
         }
@@ -773,87 +413,139 @@ internal fun ClipboardArchiveFilterSheet(
     onSortModeSelected: (ClipboardArchiveSortMode) -> Unit,
     onSortDirectionSelected: (ClipboardArchiveSortDirection) -> Unit,
     onResetFilters: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    resultCount: Int?,
+    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 ) {
     val filtersActive = providerFilter != ClipboardArchiveProviderFilter.All ||
         statusFilter != ClipboardArchiveStatusFilter.All ||
         mediaFilter != ClipboardMediaFilter.All ||
-        colorFilter != ClipboardArchiveColorFilter.All ||
-        sortMode != ClipboardArchiveSortMode.ClipDate ||
-        sortDirection != ClipboardArchiveSortDirection.Descending
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        colorFilter != ClipboardArchiveColorFilter.All
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Text(
-                text = stringResource(R.string.clipboard_history_archive_filters_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
+        Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
+            ClipboardSheetHeader(
+                title = stringResource(R.string.clipboard_history_archive_filters_title),
+                closeLabel = stringResource(R.string.clipboard_filters_close),
+                onDismiss = onDismiss
             )
-            ClipboardArchiveFilterGroup(
-                title = stringResource(R.string.clipboard_history_archive_filter_provider),
-                labels = ClipboardArchiveProviderFilter.entries.map { it to it.labelText() },
-                selected = providerFilter,
-                onSelected = onProviderFilterSelected
-            )
-            ClipboardArchiveFilterGroup(
-                title = stringResource(R.string.clipboard_history_archive_filter_status),
-                labels = ClipboardArchiveStatusFilter.entries.map { it to it.labelText() },
-                selected = statusFilter,
-                onSelected = onStatusFilterSelected
-            )
-            ClipboardArchiveFilterGroup(
-                title = stringResource(R.string.clipboard_history_archive_filter_media),
-                labels = ClipboardMediaFilter.entries.map { it to stringResource(it.labelRes) },
-                selected = mediaFilter,
-                onSelected = onMediaFilterSelected
-            )
-            ClipboardArchiveFilterGroup(
-                title = stringResource(R.string.clipboard_history_archive_filter_color),
-                labels = ClipboardArchiveColorFilter.entries.map { it to stringResource(it.labelRes) },
-                selected = colorFilter,
-                onSelected = onColorFilterSelected,
-                swatchColor = { it.swatchArgb?.let(::Color) }
-            )
-            ClipboardArchiveFilterGroup(
-                title = stringResource(R.string.clipboard_history_archive_filter_sort),
-                labels = ClipboardArchiveSortMode.entries.map { it to it.labelText() },
-                selected = sortMode,
-                onSelected = onSortModeSelected
-            )
-            ClipboardArchiveFilterGroup(
-                title = stringResource(R.string.clipboard_history_archive_filter_order),
-                labels = ClipboardArchiveSortDirection.entries.map { it to it.labelText() },
-                selected = sortDirection,
-                onSelected = onSortDirectionSelected
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Column(
+                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
             ) {
-                OutlinedButton(
-                    onClick = onResetFilters,
-                    enabled = filtersActive,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(stringResource(R.string.clipboard_history_archive_reset_filters))
+                ClipboardArchiveFilterGroup(
+                    title = stringResource(R.string.clipboard_history_archive_filter_provider),
+                    labels = ClipboardArchiveProviderFilter.entries.map { it to it.labelText() },
+                    selected = providerFilter,
+                    initiallyExpanded = true,
+                    onSelected = onProviderFilterSelected
+                )
+                ClipboardArchiveFilterGroup(
+                    title = stringResource(R.string.clipboard_history_archive_filter_status),
+                    labels = ClipboardArchiveStatusFilter.entries.map { it to it.labelText() },
+                    selected = statusFilter,
+                    onSelected = onStatusFilterSelected
+                )
+                ClipboardArchiveFilterGroup(
+                    title = stringResource(R.string.clipboard_history_archive_filter_media),
+                    labels = ClipboardMediaFilter.entries.map { it to stringResource(it.labelRes) },
+                    selected = mediaFilter,
+                    onSelected = onMediaFilterSelected
+                )
+                ClipboardArchiveFilterGroup(
+                    title = stringResource(R.string.clipboard_history_archive_filter_color),
+                    labels = ClipboardArchiveColorFilter.entries.map { it to stringResource(it.labelRes) },
+                    selected = colorFilter,
+                    onSelected = onColorFilterSelected,
+                    swatchColor = { it.swatchArgb?.let(::Color) }
+                )
+                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                ClipboardArchiveFilterGroup(
+                    title = stringResource(R.string.clipboard_history_archive_filter_sort),
+                    labels = ClipboardArchiveSortMode.entries.map { it to it.labelText() },
+                    selected = sortMode,
+                    onSelected = onSortModeSelected
+                )
+                ClipboardArchiveFilterGroup(
+                    title = stringResource(R.string.clipboard_history_archive_filter_order),
+                    labels = ClipboardArchiveSortDirection.entries.map { it to it.labelText() },
+                    selected = sortDirection,
+                    onSelected = onSortDirectionSelected
+                )
+            }
+            ClipboardSheetFooter {
+                TextButton(onClick = onResetFilters, enabled = filtersActive) {
+                    Text(stringResource(
+                        if(LocalDensity.current.fontScale > 1.3f) R.string.clipboard_filters_clear_short
+                        else R.string.clipboard_history_archive_reset_filters
+                    ))
                 }
                 Button(
-                    onClick = onDismiss,
-                    modifier = Modifier.weight(1f)
+                    onClick = onDismiss, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                 ) {
-                    Text(stringResource(R.string.clipboard_history_archive_filter_done))
+                    Text(
+                        if(resultCount != null && resultCount > 0) {
+                            pluralStringResource(R.plurals.clipboard_show_posts, resultCount, resultCount)
+                        } else stringResource(R.string.clipboard_history_archive_filter_done),
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun <T> ClipboardArchiveFilterGroup(
+    title: String,
+    labels: List<Pair<T, String>>,
+    selected: T,
+    onSelected: (T) -> Unit,
+    initiallyExpanded: Boolean = false,
+    swatchColor: (T) -> Color? = { null }
+) {
+    var expanded by rememberSaveable { mutableStateOf(initiallyExpanded) }
+    val value = labels.first { it.first == selected }.second
+    val state = stringResource(if(expanded) R.string.clipboard_filters_expanded else R.string.clipboard_filters_collapsed)
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp)
+            .semantics { stateDescription = state }
+            .clickable(role = Role.Button) { expanded = !expanded }
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        if(!expanded) {
+            Row(
+                Modifier.weight(1.3f),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                swatchColor(selected)?.let { FilterSwatch(it) }
+                Text(value, style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End)
+            }
+        }
+        Icon(
+            painterResource(if(expanded) R.drawable.chevron_up else R.drawable.chevron_down),
+            contentDescription = null, modifier = Modifier.size(20.dp)
+        )
+    }
+    if(expanded) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(if(LocalDensity.current.fontScale > 1.2f) 8.dp else 0.dp)
+        ) {
+            labels.forEach { (option, label) ->
+                ClipboardFilterChip(label, selected == option, { onSelected(option) }) {
+                    swatchColor(option)?.let { FilterSwatch(it) }
                 }
             }
         }
@@ -861,47 +553,8 @@ internal fun ClipboardArchiveFilterSheet(
 }
 
 @Composable
-private fun <T> ClipboardArchiveFilterGroup(
-    title: String,
-    labels: List<Pair<T, String>>,
-    selected: T,
-    onSelected: (T) -> Unit,
-    swatchColor: (T) -> Color? = { null }
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        ClipboardArchiveChipRow(
-            labels = labels,
-            selected = selected,
-            onSelected = onSelected,
-            swatchColor = swatchColor
-        )
-    }
-}
-
-@Composable
-internal fun ClipboardArchiveFilterRow(
-    providerFilter: ClipboardArchiveProviderFilter,
-    statusFilter: ClipboardArchiveStatusFilter,
-    onProviderFilterSelected: (ClipboardArchiveProviderFilter) -> Unit,
-    onStatusFilterSelected: (ClipboardArchiveStatusFilter) -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ClipboardArchiveChipRow(
-            labels = ClipboardArchiveProviderFilter.entries.map { it to it.labelText() },
-            selected = providerFilter,
-            onSelected = onProviderFilterSelected
-        )
-        ClipboardArchiveChipRow(
-            labels = ClipboardArchiveStatusFilter.entries.map { it to it.labelText() },
-            selected = statusFilter,
-            onSelected = onStatusFilterSelected
-        )
-    }
+private fun FilterSwatch(color: Color) {
+    Box(Modifier.size(16.dp).background(color, CircleShape).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape))
 }
 
 @Composable
@@ -940,181 +593,190 @@ private fun ClipboardArchiveDisplayStatus.labelText(): String = when (this) {
     ClipboardArchiveDisplayStatus.Retry -> stringResource(R.string.clipboard_history_archive_status_retry)
 }
 
-@Composable
-private fun <T> ClipboardArchiveChipRow(
-    labels: List<Pair<T, String>>,
-    selected: T,
-    onSelected: (T) -> Unit,
-    swatchColor: (T) -> Color? = { null }
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(androidx.compose.foundation.rememberScrollState())
-            .padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        labels.forEach { (value, label) ->
-            val isSelected = value == selected
-            val shape = RoundedCornerShape(8.dp)
-            Surface(
-                shape = shape,
-                color = if(isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
-                modifier = Modifier
-                    .heightIn(min = 40.dp)
-                    .clip(shape)
-                    .clickable { onSelected(value) }
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    swatchColor(value)?.let { color ->
-                        Box(
-                            modifier = Modifier
-                                .size(16.dp)
-                                .clip(CircleShape)
-                                .background(color)
-                                .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
-                        )
-                    }
-                    Text(
-                        text = label,
-                        color = if(isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
-            }
-        }
-    }
-}
-
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun ClipboardArchiveCard(
     archive: ClipboardLinkArchive,
     previewFiles: List<File>,
     loading: Boolean,
     progress: ClipboardArchiveDownloadProgress?,
-    onOpen: () -> Unit,
-    /** Null hides the retry button (offline mode). */
+    compact: Boolean,
+    onOpen: (Int) -> Unit,
     onRetry: (() -> Unit)?,
-    onDelete: () -> Unit
+    selected: Boolean?,
+    onSelect: () -> Unit
 ) {
-    val bitmaps = rememberClipboardBitmaps(
-        imageFiles = previewFiles,
-        bitmapOverrides = null,
-        preferThumbnail = true,
-        maxCount = 4
-    )
-    val savedCount = archive.savedMediaCount()
-    val expectedCount = archive.expectedMediaCount()
+    val tiles = remember(archive, previewFiles) { archive.previewTiles(previewFiles) }
     val status = archive.displayStatus(loading)
-
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shape = RoundedCornerShape(8.dp),
-        modifier = Modifier
-            .padding(2.dp)
-            .clickable(onClick = onOpen)
+    val selectLabel = stringResource(R.string.clipboard_history_select)
+    val shape = if(compact) RoundedCornerShape(4.dp) else ClipboardTileShape
+    Column(
+        Modifier.fillMaxWidth().clip(shape)
+            .then(if(selected != null) Modifier.semantics { this.selected = selected } else Modifier)
+            .combinedClickable(
+                onClick = {
+                    if(selected != null) onSelect()
+                    else onOpen(tiles.firstOrNull { it.file != null }?.page ?: 0)
+                },
+                onLongClickLabel = selectLabel, onLongClick = onSelect
+            )
     ) {
-        Column(
-            modifier = Modifier.padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = archive.providerLabel(),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.weight(1f)
-                )
-                if(status != ClipboardArchiveDisplayStatus.Complete) {
-                    Text(
-                        text = status.labelText(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = when (status) {
-                            ClipboardArchiveDisplayStatus.Saving,
-                            ClipboardArchiveDisplayStatus.Waiting -> MaterialTheme.colorScheme.onSurfaceVariant
-                            ClipboardArchiveDisplayStatus.Partial,
-                            ClipboardArchiveDisplayStatus.Retry,
-                            ClipboardArchiveDisplayStatus.Failed -> MaterialTheme.colorScheme.error
-                            ClipboardArchiveDisplayStatus.Complete -> MaterialTheme.colorScheme.primary
-                        }
+        Box(Modifier.fillMaxWidth().clip(shape)
+            .then(if(selected == true) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape) else Modifier)) {
+            val hasPreview = tiles.any { it.file != null }
+            val statusTile = if(status == ClipboardArchiveDisplayStatus.Complete) null
+                else tiles.statusTileIndex(archive.media.size)
+            if(!hasPreview) {
+                Box(
+                    Modifier.fillMaxWidth().aspectRatio(1.8f).background(MaterialTheme.colorScheme.surfaceContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    ArchiveMediaStatus(archive, status, progress, compact, onRetry)
+                }
+            } else if(tiles.size == 1) {
+                val file = tiles.single().file
+                val state = key(file) { rememberClipboardBitmapLoadState(file, null) }
+                if(state is ClipboardBitmapLoadState.Loaded) {
+                    val bitmap = state.bitmap
+                    Image(
+                        bitmap, archive.displayTitle(), contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxWidth().heightIn(max = ClipboardArchiveCardSingleImageMaxHeight)
+                            .aspectRatio(bitmap.width.toFloat() / bitmap.height)
                     )
+                    if(file?.isClipboardVideoFile() == true) ArchiveVideoBadge(Modifier.align(Alignment.BottomStart))
+                } else {
+                    Box(
+                        Modifier.fillMaxWidth().aspectRatio(1.8f).background(MaterialTheme.colorScheme.surfaceContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if(state == ClipboardBitmapLoadState.Unavailable) {
+                            Text(stringResource(R.string.clipboard_history_archive_unavailable), style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            } else {
+                ClipboardPreviewMediaCollage(itemCount = tiles.size, totalMediaCount = archive.media.size) { index ->
+                    val tile = tiles[index]
+                    val label = stringResource(R.string.clipboard_archive_media_position, tile.page + 1, archive.media.size)
+                    val state = key(tile.file) { rememberClipboardBitmapLoadState(tile.file, null) }
+                    Box(
+                        modifier = if(selected != null) Modifier.fillMaxSize() else Modifier.fillMaxSize().combinedClickable(
+                            onClick = { onOpen(tile.page) }, onClickLabel = label,
+                            onLongClickLabel = selectLabel, onLongClick = onSelect
+                        ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if(state is ClipboardBitmapLoadState.Loaded) {
+                            Image(state.bitmap, label, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            if(tile.file?.isClipboardVideoFile() == true) ArchiveVideoBadge(Modifier.align(Alignment.BottomStart))
+                        } else if(index == statusTile) {
+                            ArchiveMediaStatus(archive, status, progress, compact, onRetry)
+                        } else if(state == ClipboardBitmapLoadState.Unavailable && (index != 3 || archive.media.size <= 4)) {
+                            Text(stringResource(archiveCardMediaPlaceholderLabelRes(status)), style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
                 }
             }
-
-            Text(
-                text = archive.displayTitle(),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            archive.displaySubtitle()?.let {
+            if(selected != null) {
+                Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) {
+                    ClipboardSelectionIndicator(selected, overMedia = true)
+                }
+            } else if(hasPreview && statusTile == null && status != ClipboardArchiveDisplayStatus.Complete) {
+                Box(Modifier.align(Alignment.TopEnd)) {
+                    ArchiveMediaStatus(archive, status, progress, compact, onRetry, overlay = true)
+                }
+            }
+        }
+        if(!compact) {
+            Column(Modifier.padding(start = 3.dp, end = 3.dp, top = 5.dp)) {
                 Text(
-                    text = it,
-                    style = MaterialTheme.typography.bodySmall,
+                    archive.displayTitle(), style = MaterialTheme.typography.titleSmall,
+                    maxLines = if(LocalDensity.current.fontScale > 1.25f) 3 else 2, overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    archive.byline(), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    maxLines = if(LocalDensity.current.fontScale > 1.25f) 2 else 1, overflow = TextOverflow.Ellipsis
                 )
-            }
-            archive.failureSummaryLabelRes()?.let {
-                Text(
-                    text = stringResource(it),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            ClipboardArchiveCardMedia(
-                bitmaps = bitmaps,
-                savedCount = savedCount,
-                expectedCount = expectedCount,
-                status = status
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = archiveSavedCountLabel(savedCount, expectedCount, progress),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f)
-                )
-
-                ClipboardArchiveIconAction(
-                    visible = onRetry != null && (archive.hasRetryableMedia() || archive.canRefetchManifest()),
-                    icon = R.drawable.refresh_cw,
-                    contentDescription = R.string.action_clipboard_manager_retry_preview,
-                    onClick = onRetry ?: {}
-                )
-                ClipboardArchiveIconAction(
-                    visible = true,
-                    icon = R.drawable.trash,
-                    contentDescription = R.string.action_clipboard_manager_remove_item,
-                    onClick = onDelete
-                )
-            }
-            if(loading) {
-                ClipboardArchiveDownloadProgressIndicator(progress)
             }
         }
     }
 }
 
 @Composable
-private fun archiveSavedCountLabel(
+private fun ArchiveMediaStatus(
+    archive: ClipboardLinkArchive,
+    status: ClipboardArchiveDisplayStatus,
+    progress: ClipboardArchiveDownloadProgress?,
+    compact: Boolean,
+    onRetry: (() -> Unit)?,
+    overlay: Boolean = false
+) {
+    val saving = status == ClipboardArchiveDisplayStatus.Saving
+    val waiting = status == ClipboardArchiveDisplayStatus.Waiting
+    val retry = onRetry?.takeIf {
+        !saving && !waiting && (archive.hasRetryableMedia() || archive.canRefetchManifest())
+    }
+    val tint = when {
+        overlay -> Color.White
+        retry != null || saving -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val savedLabel = archiveSavedCountLabel(archive.savedMediaCount(), archive.expectedMediaCount(), progress)
+    val description = when {
+        retry != null -> stringResource(R.string.clipboard_archive_retry) +
+            if(archive.media.isEmpty()) "" else ", " + savedLabel
+        saving -> savedLabel
+        waiting -> status.labelText()
+        archive.media.isEmpty() -> stringResource(R.string.clipboard_history_archive_no_media)
+        else -> archive.failureSummaryLabelRes()?.let { stringResource(it) } ?: status.labelText()
+    }
+    val target = Modifier
+        .then(if(overlay) Modifier.size(48.dp) else Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp))
+        .semantics { contentDescription = description }
+        .then(if(retry != null) Modifier.clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = retry) else Modifier)
+    Box(target, contentAlignment = Alignment.Center) {
+        Column(
+            modifier = if(overlay) Modifier.background(Color.Black.copy(alpha = 0.72f), CircleShape).padding(6.dp) else Modifier,
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            val icon = Modifier.size(20.dp)
+            when {
+                saving -> {
+                    val fraction = progress?.progressFraction
+                    if(fraction == null) CircularProgressIndicator(icon, color = tint, strokeWidth = 2.dp)
+                    else CircularProgressIndicator({ fraction }, icon, color = tint, strokeWidth = 2.dp)
+                }
+                retry != null -> Icon(painterResource(R.drawable.refresh_cw), null, icon, tint)
+                waiting -> Icon(painterResource(R.drawable.clipboard_waiting), null, icon, tint)
+                else -> Icon(Icons.Default.Warning, null, icon, tint)
+            }
+            if(!overlay && !compact) {
+                val caption = when {
+                    saving -> progress?.progressPercent()?.let { "$it%" } ?: status.labelText()
+                    retry != null -> stringResource(R.string.clipboard_archive_retry_short)
+                    archive.media.isEmpty() -> description
+                    else -> stringResource(archiveCardMediaPlaceholderLabelRes(status))
+                }
+                Text(caption, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ArchiveVideoBadge(modifier: Modifier) {
+    Icon(
+        Icons.Default.PlayArrow, stringResource(R.string.clipboard_archive_video),
+        tint = Color.White,
+        modifier = modifier.padding(5.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape)
+            .padding(3.dp).size(16.dp)
+    )
+}
+
+@Composable
+internal fun archiveSavedCountLabel(
     savedCount: Int,
     expectedCount: Int,
     progress: ClipboardArchiveDownloadProgress?
@@ -1142,105 +804,12 @@ private fun ClipboardArchiveDownloadProgressIndicator(
     }
 }
 
-@Composable
-private fun ClipboardArchiveIconAction(
-    visible: Boolean,
-    icon: Int,
-    contentDescription: Int,
-    onClick: () -> Unit
-) {
-    if(!visible) return
-    IconButton(
-        onClick = onClick,
-        modifier = Modifier.size(32.dp)
-    ) {
-        Icon(
-            painter = painterResource(icon),
-            contentDescription = stringResource(contentDescription),
-            modifier = Modifier.size(16.dp)
-        )
-    }
-}
-
-@Composable
-private fun ClipboardArchiveCardMedia(
-    bitmaps: List<ImageBitmap>,
-    savedCount: Int,
-    expectedCount: Int,
-    status: ClipboardArchiveDisplayStatus
-) {
-    val visibleBitmaps = bitmaps.take(4)
-    if(expectedCount == 0) {
-        return
-    }
-    if(expectedCount == 1 && savedCount == 1 && visibleBitmaps.size == 1) {
-        ClipboardArchiveSingleImageCardMedia(visibleBitmaps.single())
-        return
-    }
-
-    val tileCount = expectedCount.coerceAtMost(4).coerceAtLeast(if(visibleBitmaps.isEmpty()) 1 else visibleBitmaps.size)
-
-    ClipboardPreviewMediaCollage(
-        itemCount = tileCount,
-        totalMediaCount = expectedCount,
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 76.dp)
-            .clip(RoundedCornerShape(5.dp))
-    ) { index ->
-        val bitmap = visibleBitmaps.getOrNull(index)
-        if(bitmap != null) {
-            Image(
-                bitmap = bitmap,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            Text(
-                text = stringResource(archiveCardMediaPlaceholderLabelRes(status)),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
 internal fun archiveCardMediaPlaceholderLabelRes(status: ClipboardArchiveDisplayStatus): Int =
     if(status == ClipboardArchiveDisplayStatus.Waiting || status == ClipboardArchiveDisplayStatus.Saving) {
         R.string.clipboard_history_archive_waiting
     } else {
         R.string.clipboard_history_archive_missing
     }
-
-@Composable
-private fun ClipboardArchiveSingleImageCardMedia(bitmap: ImageBitmap) {
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(5.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.35f))
-    ) {
-        val aspectRatio = bitmap.width.toFloat() / bitmap.height.toFloat()
-        val naturalHeight = maxWidth / aspectRatio
-        val useNaturalHeight = naturalHeight <= ClipboardArchiveCardSingleImageMaxHeight
-
-        Image(
-            bitmap = bitmap,
-            contentDescription = null,
-            contentScale = if(useNaturalHeight) ContentScale.Fit else ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(
-                    if(useNaturalHeight) {
-                        Modifier.aspectRatio(aspectRatio)
-                    } else {
-                        Modifier.height(ClipboardArchiveCardSingleImageMaxHeight)
-                    }
-                )
-        )
-    }
-}
 
 @Composable
 internal fun ClipboardArchiveDeleteConfirmationDialog(
@@ -1250,24 +819,27 @@ internal fun ClipboardArchiveDeleteConfirmationDialog(
     onDismiss: () -> Unit,
     onConfirm: (Boolean) -> Unit
 ) {
-    var deleteClips by remember(request.archive.key, hasClip) { mutableStateOf(false) }
+    val post = request.posts.singleOrNull()
+    var deleteClips by remember(request.keys, hasClip) { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.clipboard_history_archive_delete_title)) },
+        title = {
+            Text(if(post != null) stringResource(R.string.clipboard_history_archive_delete_title)
+                else stringResource(R.string.clipboard_archive_delete_multiple, request.keys.size))
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    if(storedBytes > 0L) {
-                        stringResource(
+                    when {
+                        post == null && storedBytes > 0 -> stringResource(
+                            R.string.clipboard_archive_delete_multiple_size, formatClipboardStorageBytes(storedBytes)
+                        )
+                        post == null -> stringResource(R.string.clipboard_archive_delete_multiple_body)
+                        storedBytes > 0 -> stringResource(
                             R.string.clipboard_history_archive_delete_text_with_size,
-                            formatClipboardStorageBytes(storedBytes),
-                            request.archive.displayTitle()
+                            formatClipboardStorageBytes(storedBytes), post.displayTitle()
                         )
-                    } else {
-                        stringResource(
-                            R.string.clipboard_history_archive_delete_text,
-                            request.archive.displayTitle()
-                        )
+                        else -> stringResource(R.string.clipboard_history_archive_delete_text, post.displayTitle())
                     }
                 )
                 if(hasClip) {
@@ -1287,9 +859,7 @@ internal fun ClipboardArchiveDeleteConfirmationDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(hasClip && deleteClips) }) {
-                Text(stringResource(R.string.clipboard_history_archive_delete_action))
-            }
+            ClipboardDeleteButton({ onConfirm(hasClip && deleteClips) })
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
@@ -1332,236 +902,23 @@ private fun ClipboardArchiveDeletePreview(hasClip: Boolean) {
     }
 }
 
-@Composable
-internal fun ClipboardArchiveGalleryDialog(
-    archive: ClipboardLinkArchive,
-    items: List<ClipboardArchiveGalleryItem>,
-    loading: Boolean,
-    progress: ClipboardArchiveDownloadProgress?,
-    onDismiss: () -> Unit,
-    /** Null hides the retry action (offline mode). */
-    onRetry: (() -> Unit)?,
-    onTagImage: (ClipboardArchiveGalleryItem) -> Unit,
-    extractingIndices: Set<Int>,
-    onExtractText: (ClipboardArchiveGalleryItem) -> Unit,
-    onDelete: () -> Unit,
-    onShare: (ClipboardArchiveGalleryItem) -> Unit
-) {
-    var showOcr by remember { mutableStateOf(false) }
-    var currentPage by remember { mutableStateOf(0) }
-    val currentItem = items.getOrNull(currentPage)
-    var detailsTarget by remember { mutableStateOf<ClipboardArchiveDetailsTarget?>(null) }
-    val currentVideoFile = currentItem
-        ?.file
-        ?.takeIf { it.isClipboardVideoFile() }
-    val mediaItems = remember(items) {
-        items.map {
-            ClipboardMediaPreviewItem(
-                file = it.file,
-                thumbnailLabel = it.position.toString()
-            )
-        }
-    }
-    val showRetry = onRetry != null && (archive.hasRetryableMedia() || archive.canRefetchManifest())
-    val showShare = currentItem?.isShareable == true
-    val showTagImage = currentItem?.media?.status == ClipboardArchiveMediaStatus.Saved
-    val showDetails = {
-        detailsTarget = currentItem
-            ?.takeIf { it.hasFailureDetails }
-            ?.let(ClipboardArchiveDetailsTarget::Failure)
-            ?: ClipboardArchiveDetailsTarget.ArchiveMetadata(archive)
-    }
-    if(showOcr && currentItem != null) {
-        ClipboardOcrDialog(
-            result = currentItem.media.ocr,
-            extracting = currentItem.media.sourceIndex in extractingIndices,
-            onExtract = { onExtractText(currentItem) },
-            onDismiss = { showOcr = false }
-        )
-    }
-    val galleryActions = buildList {
-        currentItem?.takeIf { it.media.canExtractText() }?.let { item ->
-            add(ClipboardPreviewFabAction(
-                label = stringResource(
-                    if(item.media.ocr?.failed == false) R.string.clipboard_ocr_retry
-                    else R.string.clipboard_ocr_extract
-                ),
-                iconRes = R.drawable.file_text,
-                onClick = {
-                    showOcr = true
-                    if(item.media.sourceIndex !in extractingIndices) onExtractText(item)
-                }
-            ))
-        }
-        if(showRetry) {
-            add(
-                ClipboardPreviewFabAction(
-                    label = stringResource(R.string.action_clipboard_manager_retry_preview),
-                    iconRes = R.drawable.refresh_cw,
-                    enabled = !loading,
-                    onClick = onRetry ?: {}
-                )
-            )
-        }
-        currentItem?.takeIf { showTagImage }?.let { item ->
-            add(
-                ClipboardPreviewFabAction(
-                    label = stringResource(
-                        if(item.media.imageTagging?.failure == null && item.media.imageTagging != null) {
-                            R.string.clipboard_history_retag_image
-                        } else {
-                            R.string.clipboard_history_tag_image
-                        }
-                    ),
-                    iconRes = R.drawable.image,
-                    enabled = !loading,
-                    onClick = { onTagImage(item) }
-                )
-            )
-        }
-        add(
-            ClipboardPreviewFabAction(
-                label = stringResource(R.string.clipboard_history_archive_details_action),
-                iconRes = R.drawable.file_text,
-                onClick = showDetails
-            )
-        )
-        currentItem?.takeIf { showShare }?.let { shareItem ->
-            add(
-                ClipboardPreviewFabAction(
-                    label = stringResource(R.string.clipboard_history_share_image),
-                    imageVector = Icons.AutoMirrored.Filled.Send,
-                    onClick = { onShare(shareItem) }
-                )
-            )
-        }
-        add(
-            ClipboardPreviewFabAction(
-                label = stringResource(R.string.action_clipboard_manager_remove_item),
-                iconRes = R.drawable.trash,
-                destructive = true,
-                onClick = onDelete
-            )
-        )
-    }
-
-    ClipboardPreviewOverlayDialog(
-        items = mediaItems,
-        thumbnailStripEndInset = ClipboardPreviewFabThumbnailEndInset,
-        fabActions = galleryActions,
-        onDismiss = onDismiss,
-        onPageChanged = { currentPage = it },
-        placeholder = { page, _ ->
-            val item = items.getOrNull(page)
-            if(item == null) {
-                ClipboardArchiveGalleryPlaceholder(
-                    stringResource(R.string.clipboard_history_archive_no_media)
-                )
-            } else if(item.file != null) {
-                ClipboardArchiveGalleryPlaceholder(
-                    stringResource(R.string.clipboard_history_archive_unavailable)
-                )
-            } else {
-                ClipboardArchiveGalleryPlaceholder(item)
-            }
-        },
-        headerContent = { showFullscreen ->
-            IconButton(onClick = onDismiss) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = stringResource(R.string.action_clipboard_manager_cancel_action_button),
-                    tint = Color.White
-                )
-            }
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = archive.displayTitle(),
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${archive.providerLabel()} · ${
-                        archiveSavedCountLabel(
-                            archive.savedMediaCount(),
-                            archive.expectedMediaCount(),
-                            progress
-                        )
-                    }${archive.displayStatus(loading).takeIf { it != ClipboardArchiveDisplayStatus.Complete }?.let { " · ${it.labelText()}" }.orEmpty()}",
-                    color = Color.White.copy(alpha = 0.72f),
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            ClipboardPreviewCopyButtons(
-                media = currentItem?.file?.takeIf { it.isFile }?.let { file ->
-                    ClipboardPreviewShareTarget(file, archiveMediaShareMimeType(currentItem.media, file))
-                },
-                link = archive.sourceUrl
-            )
-
-            currentVideoFile?.let { videoFile ->
-                IconButton(onClick = { showFullscreen(videoFile) }) {
-                    Icon(
-                        painter = painterResource(R.drawable.maximize),
-                        contentDescription = stringResource(R.string.clipboard_history_video_fullscreen),
-                        tint = Color.White
-                    )
-                }
-            }
-        }
-    )
-
-    when(val target = detailsTarget) {
-        is ClipboardArchiveDetailsTarget.Failure -> {
-            ClipboardArchiveFailureDetailsSheet(
-                item = target.item,
-                onDismiss = { detailsTarget = null }
-            )
-        }
-        is ClipboardArchiveDetailsTarget.ArchiveMetadata -> {
-            ClipboardArchiveMetadataDetailsSheet(
-                archive = target.archive,
-                onDismiss = { detailsTarget = null }
-            )
-        }
-        null -> {}
-    }
-
-}
-
 @Preview(widthDp = 390)
 @Composable
 private fun ClipboardImageTaggingStatusPreview() {
     MaterialTheme {
-        Column {
-            ClipboardImageTaggingStatus(
-                state = ClipboardImageTaggingState(),
-                eligibleCount = 24,
-                onTagExisting = {}
-            )
-            ClipboardImageTaggingStatus(
-                state = ClipboardImageTaggingState(remainingCount = 12),
-                eligibleCount = 24,
-                onTagExisting = {}
-            )
-        }
+        ClipboardImageTaggingStatus(ClipboardImageTaggingState(remainingCount = 12))
     }
 }
 
 @Composable
-private fun ClipboardArchiveGalleryPlaceholder(item: ClipboardArchiveGalleryItem) {
+internal fun ClipboardArchiveGalleryPlaceholder(item: ClipboardArchiveGalleryItem) {
     val label = item.media.failureSummaryLabelRes()?.let { stringResource(it) }
         ?: item.displayStatus.labelText()
     ClipboardArchiveGalleryPlaceholder(label)
 }
 
 @Composable
-private fun ClipboardArchiveGalleryPlaceholder(label: String) {
+internal fun ClipboardArchiveGalleryPlaceholder(label: String) {
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = Color.White.copy(alpha = 0.08f),
@@ -1582,177 +939,69 @@ private fun ClipboardArchiveGalleryPlaceholder(label: String) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ClipboardArchiveMetadataDetailsSheet(
+internal fun ClipboardArchiveMetadataDetailsSheet(
     archive: ClipboardLinkArchive,
     onDismiss: () -> Unit
 ) {
     val sections = remember(archive) { archive.archiveMetadataDetailSections() }
     val details = remember(archive) { archive.archiveMetadataDetailsText() }
-    ClipboardArchiveDetailsSheetScaffold(
-        onDismissRequest = onDismiss,
-        title = stringResource(R.string.clipboard_history_archive_metadata_details_title),
-        subtitle = "${archive.providerLabel()} · ${archive.status.detailsLabel()} · ${archive.savedMediaCount()}/${archive.expectedMediaCount()} saved",
-        copyLabel = stringResource(R.string.clipboard_history_archive_metadata_copy_details),
-        copyText = details
-    ) {
-        sections.forEach { section ->
-            ClipboardArchiveDetailSectionCard(section)
+    val context = LocalContext.current
+    val title = stringResource(R.string.clipboard_history_archive_metadata_details_title)
+    ClipboardReadingSheet(title, onDismiss, actions = {
+        Button(onClick = { copyArchiveDetails(context, title, details) }, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.clipboard_history_archive_metadata_copy_details))
+        }
+    }) {
+        sections.forEachIndexed { index, section ->
+            if(index != 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            ClipboardArchiveDetailSectionView(section)
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ClipboardArchiveFailureDetailsSheet(
+internal fun ClipboardArchiveFailureDetailsSheet(
     item: ClipboardArchiveGalleryItem,
     onDismiss: () -> Unit
 ) {
-    val rawDetails = item.media.failureDetail.orEmpty()
-    val copyDetails = remember(item.media) { item.media.failureDetailsText() }
-    ClipboardArchiveDetailsSheetScaffold(
-        onDismissRequest = onDismiss,
-        title = stringResource(R.string.clipboard_history_archive_failure_details_title),
-        subtitle = item.media.failureSummaryText() ?: item.displayStatus.labelText(),
-        copyLabel = stringResource(R.string.clipboard_history_archive_failure_copy_details),
-        copyText = copyDetails,
-        copyEnabled = rawDetails.isNotBlank()
-    ) {
-        ClipboardArchiveFailureDetailSection(item)
-        ClipboardArchiveFailureRawSection(rawDetails)
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ClipboardArchiveDetailsSheetScaffold(
-    title: String,
-    subtitle: String?,
-    copyLabel: String,
-    copyText: String,
-    onDismissRequest: () -> Unit,
-    copyEnabled: Boolean = true,
-    content: @Composable ColumnScope.() -> Unit
-) {
     val context = LocalContext.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-
-    ModalBottomSheet(
-        onDismissRequest = onDismissRequest,
-        sheetState = sheetState
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.96f)
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            ClipboardArchiveDetailsSheetHeader(
-                title = title,
-                subtitle = subtitle
-            )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                content = content
-            )
-            Button(
-                onClick = {
-                    copyArchiveDetails(
-                        context = context,
-                        label = title,
-                        details = copyText
-                    )
-                },
-                enabled = copyEnabled,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(copyLabel)
+    val title = stringResource(R.string.clipboard_history_archive_failure_details_title)
+    ClipboardReadingSheet(title, onDismiss, actions = {
+        Button(
+            onClick = { copyArchiveDetails(context, title, item.media.failureDetailsText()) },
+            modifier = Modifier.fillMaxWidth()
+        ) { Text(stringResource(R.string.clipboard_history_archive_failure_copy_details)) }
+    }) {
+        ClipboardArchiveFailureDetailSection(item)
+        item.media.failureDetail?.takeIf { it.isNotBlank() }?.let { details ->
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Text(stringResource(R.string.clipboard_error_response), style = MaterialTheme.typography.titleMedium)
+            SelectionContainer {
+                Text(details, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace))
             }
         }
     }
 }
 
 @Composable
-private fun ClipboardArchiveDetailsSheetHeader(
-    title: String,
-    subtitle: String? = null
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        subtitle?.let {
-            Text(
-                text = it,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-@Composable
-private fun ClipboardArchiveDetailSectionCard(section: ClipboardArchiveDetailSection) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = section.title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            section.rows.forEach {
-                ClipboardArchiveDetailRowView(it)
+private fun ClipboardArchiveDetailSectionView(section: ClipboardArchiveDetailSection) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(section.title, style = MaterialTheme.typography.titleMedium)
+        section.rows.forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(row.label, Modifier.weight(0.38f), style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                SelectionContainer(Modifier.weight(0.62f)) {
+                    Text(row.value, style = MaterialTheme.typography.bodyMedium)
+                }
             }
-        }
-    }
-}
-
-@Composable
-private fun ClipboardArchiveDetailRowView(row: ClipboardArchiveDetailRow) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        Text(
-            text = row.label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        SelectionContainer {
-            Text(
-                text = row.value,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.fillMaxWidth()
-            )
         }
     }
 }
 
 @Composable
 private fun ClipboardArchiveFailureDetailSection(item: ClipboardArchiveGalleryItem) {
-    ClipboardArchiveDetailSectionCard(
+    ClipboardArchiveDetailSectionView(
         ClipboardArchiveDetailSection(
             title = "Source",
             rows = listOfNotNull(
@@ -1767,51 +1016,6 @@ private fun ClipboardArchiveFailureDetailSection(item: ClipboardArchiveGalleryIt
             )
         )
     )
-}
-
-@Composable
-private fun ClipboardArchiveFailureRawSection(details: String) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = "Raw detail",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            ClipboardArchiveRawDetailBlock(details)
-        }
-    }
-}
-
-@Composable
-private fun ClipboardArchiveRawDetailBlock(details: String) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    ) {
-        SelectionContainer {
-            Text(
-                text = details.ifBlank { "No raw detail" },
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 220.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(12.dp)
-            )
-        }
-    }
 }
 
 private fun copyArchiveDetails(
@@ -1834,7 +1038,7 @@ private fun copyArchiveDetails(
 private fun ClipboardMediaFiltersPreview() {
     MaterialTheme {
         Surface {
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column {
                 ClipboardHistoryFilterRow(
                     activeFilter = ClipboardHistoryFilter.Videos,
                     counts = mapOf(
@@ -1847,12 +1051,15 @@ private fun ClipboardMediaFiltersPreview() {
                     ),
                     onFilterSelected = {}
                 )
-                ClipboardArchiveFilterGroup(
-                    title = stringResource(R.string.clipboard_history_archive_filter_media),
-                    labels = ClipboardMediaFilter.entries.map { it to stringResource(it.labelRes) },
-                    selected = ClipboardMediaFilter.Videos,
-                    onSelected = {}
-                )
+                Column(Modifier.padding(horizontal = 12.dp)) {
+                    ClipboardArchiveFilterGroup(
+                        title = stringResource(R.string.clipboard_history_archive_filter_media),
+                        labels = ClipboardMediaFilter.entries.map { it to stringResource(it.labelRes) },
+                        selected = ClipboardMediaFilter.Videos,
+                        initiallyExpanded = true,
+                        onSelected = {}
+                    )
+                }
             }
         }
     }

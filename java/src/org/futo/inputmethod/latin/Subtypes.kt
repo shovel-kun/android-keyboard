@@ -36,13 +36,16 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import org.futo.inputmethod.latin.common.Constants
 import org.futo.inputmethod.latin.uix.SettingsKey
+import org.futo.inputmethod.latin.uix.dataStore
 import org.futo.inputmethod.latin.uix.getSetting
 import org.futo.inputmethod.latin.uix.getSettingBlocking
 import org.futo.inputmethod.latin.uix.isDirectBootUnlocked
+import org.futo.inputmethod.latin.uix.setSetting
 import org.futo.inputmethod.latin.uix.setSettingBlocking
 import org.futo.inputmethod.latin.uix.settings.NavigationItem
 import org.futo.inputmethod.latin.uix.settings.NavigationItemStyle
@@ -86,7 +89,7 @@ val MultilingualBucketSetting = SettingsKey(
 
 object Subtypes {
     // Removes extensions from existing existing subtypes which are not meant to be there
-    private fun removeExtensionsIfNecessary(context: Context) {
+    private suspend fun removeExtensionsIfNecessary(context: Context) {
         val currentSubtypes = context.getSettingBlocking(SubtypesSetting)
         if(currentSubtypes.isEmpty()) return
 
@@ -105,11 +108,11 @@ object Subtypes {
 
         if(newSubtypes != currentSubtypes) {
             Log.w("Subtypes", "Removed extensions: $currentSubtypes - $newSubtypes")
-            context.setSettingBlocking(SubtypesSetting.key, newSubtypes)
+            context.setSetting(SubtypesSetting.key, newSubtypes)
         }
     }
 
-    fun addDefaultSubtypesIfNecessary(context: Context) {
+    suspend fun addDefaultSubtypesIfNecessary(context: Context) {
         if(!context.isDirectBootUnlocked) return
 
         val currentSubtypes = context.getSettingBlocking(SubtypesSetting)
@@ -121,21 +124,22 @@ object Subtypes {
         val locales = context.resources.configuration.locales
         if(locales.size() == 0) return
 
-        var numAdded = 0
-        for(i in 0 until locales.size()) {
-            val locale = locales.get(i).stripExtensionsIfNeeded()
-            val layout = findClosestLocaleLayouts(context, locale).firstOrNull() ?: continue
-
-            addLanguage(context, locale, layout)
-            numAdded += 1
+        val defaults = buildSet {
+            for(i in 0 until locales.size()) {
+                val locale = locales.get(i).stripExtensionsIfNeeded()
+                val layout = findClosestLocaleLayouts(context, locale).firstOrNull() ?: continue
+                add(subtypeToString(makeSubtype(locale.toString(), layout)))
+            }
+            if(isEmpty()) add(subtypeToString(makeSubtype("zz", "qwerty")))
         }
 
-        if(numAdded == 0) {
-            // We need to have something...
-            addLanguage(context, Locale.forLanguageTag("zz"), "qwerty")
+        // Publish a consistent first selection without blocking IME startup on each write.
+        context.dataStore.edit { settings ->
+            if(settings[SubtypesSetting.key].isNullOrEmpty()) {
+                settings[SubtypesSetting.key] = defaults
+                settings[ActiveSubtype.key] = defaults.first()
+            }
         }
-
-        context.setSettingBlocking(ActiveSubtype.key, context.getSettingBlocking(SubtypesSetting).firstOrNull() ?: return)
     }
 
     fun findClosestLocaleLayouts(context: Context, locale: Locale): List<String> {

@@ -459,15 +459,24 @@ fun SettingsTextEdit(
     error: Boolean = false,
     onFocusChanged: ((Boolean) -> Unit)? = null,
     controller: ActionTextEditController? = null,
+    searchField: Boolean = false,
 ) {
     Surface(
-        color = if(error) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
-        border = BorderStroke(1.dp, if(error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline),
-        shape = RoundedCornerShape(8.dp),
+        color = when {
+            error -> MaterialTheme.colorScheme.errorContainer
+            searchField -> MaterialTheme.colorScheme.surfaceContainer
+            else -> MaterialTheme.colorScheme.surfaceContainerHighest
+        },
+        border = when {
+            error -> BorderStroke(1.dp, MaterialTheme.colorScheme.error)
+            searchField -> null
+            else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        },
+        shape = RoundedCornerShape(if(searchField) 24.dp else 8.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
-            modifier = Modifier.padding(8.dp, 0.dp),
+            modifier = Modifier.padding(start = if(searchField) 16.dp else 8.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             icon?.let {

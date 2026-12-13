@@ -97,10 +97,28 @@ internal class ClipboardControlsScrollTracker(private val thresholdPx: Float) {
     }
 }
 
-internal data class ClipboardScrollControlsPosition(
-    val firstVisibleItemIndex: Int,
-    val firstVisibleItemScrollOffset: Int
+internal data class ClipboardHeaderActions(
+    val filters: Boolean,
+    val grid: Boolean,
+    val downloads: Boolean
 )
+
+// Back, the tabs, Search and More already have space reserved.
+internal fun clipboardHeaderActions(
+    slots: Int,
+    archive: Boolean,
+    canToggleGrid: Boolean,
+    downloadCount: Int
+): ClipboardHeaderActions {
+    val filters = archive && slots >= 1
+    val grid = archive && canToggleGrid && slots >= 2
+    val downloadSlot = when {
+        !archive -> 1
+        canToggleGrid -> 3
+        else -> 2
+    }
+    return ClipboardHeaderActions(filters, grid, downloadCount > 0 && slots >= downloadSlot)
+}
 
 internal data class ClipboardArchiveGalleryItem(
     val media: ClipboardArchiveMedia,
@@ -118,6 +136,7 @@ internal data class ClipboardArchiveDownloadListItem(
     val sourceUrl: String,
     val sourceIndex: Int,
     val mediaCount: Int,
+    val position: Int,
     val provider: ClipboardPreviewProvider,
     val providerLabel: String,
     val title: String,
@@ -181,21 +200,6 @@ internal fun archiveDownloadPresentation(items: List<ClipboardArchiveDownloadLis
         retryableItems = retryable,
         activeItems = stoppable
     )
-}
-
-internal fun scrollControlsVisibleAfterScroll(
-    previous: ClipboardScrollControlsPosition,
-    current: ClipboardScrollControlsPosition,
-    currentlyVisible: Boolean
-): Boolean {
-    if(current.firstVisibleItemIndex == 0 && current.firstVisibleItemScrollOffset == 0) return true
-    return when {
-        current.firstVisibleItemIndex > previous.firstVisibleItemIndex -> false
-        current.firstVisibleItemIndex < previous.firstVisibleItemIndex -> true
-        current.firstVisibleItemScrollOffset > previous.firstVisibleItemScrollOffset -> false
-        current.firstVisibleItemScrollOffset < previous.firstVisibleItemScrollOffset -> true
-        else -> currentlyVisible
-    }
 }
 
 internal fun sortedClipboardArchives(archives: Collection<ClipboardLinkArchive>): List<ClipboardLinkArchive> =
@@ -323,39 +327,37 @@ internal fun archiveDownloadItems(
         val archiveLoading = archive.key in loadingArchiveKeys
         val queuedSourceUrls = queuedSourceUrlsByArchiveKey[archive.key].orEmpty()
         val cooldown = cooldownsByProvider[archive.provider]
-        archive.media
-            .filter {
-                it.status.isRetryableArchiveMediaStatus() ||
-                    (archiveLoading && progress?.sourceUrl == it.sourceUrl)
-            }
-            .map { media ->
-                val active = archiveLoading && progress?.sourceUrl == media.sourceUrl
-                val queued = media.sourceUrl in queuedSourceUrls
-                ClipboardArchiveDownloadListItem(
-                    archiveKey = archive.key,
-                    sourceUrl = media.sourceUrl,
-                    sourceIndex = media.sourceIndex,
-                    mediaCount = archive.media.size,
-                    provider = archive.provider,
-                    providerLabel = archive.providerLabel(),
-                    title = archive.displayTitle(),
-                    subtitle = archive.displaySubtitle() ?: archive.sourceUrl,
-                    status = when {
-                        active -> ClipboardArchiveDownloadRowStatus.Active
-                        queued -> ClipboardArchiveDownloadRowStatus.Waiting
-                        media.status == ClipboardArchiveMediaStatus.Pending -> ClipboardArchiveDownloadRowStatus.Waiting
-                        else -> ClipboardArchiveDownloadRowStatus.Failed
-                    },
-                    failureSummaryLabelRes = cooldown?.let {
-                        R.string.clipboard_history_archive_failure_rate_limited
-                    } ?: media.failureSummaryLabelRes(),
-                    progress = progress?.takeIf { active },
-                    lastAttemptAtEpochMs = media.lastAttemptAtEpochMs,
-                    retryAvailableAtEpochMs = cooldown?.retryAfterEpochMs,
-                    canStop = active,
-                    canRetry = !active && !queued && cooldown == null && media.status.isRetryableArchiveMediaStatus()
-                )
-            }
+        archive.media.mapIndexedNotNull { index, media ->
+            if(!media.status.isRetryableArchiveMediaStatus() &&
+                !(archiveLoading && progress?.sourceUrl == media.sourceUrl)) return@mapIndexedNotNull null
+            val active = archiveLoading && progress?.sourceUrl == media.sourceUrl
+            val queued = media.sourceUrl in queuedSourceUrls
+            ClipboardArchiveDownloadListItem(
+                archiveKey = archive.key,
+                sourceUrl = media.sourceUrl,
+                sourceIndex = media.sourceIndex,
+                mediaCount = archive.media.size,
+                position = index + 1,
+                provider = archive.provider,
+                providerLabel = archive.providerLabel(),
+                title = archive.displayTitle(),
+                subtitle = archive.displaySubtitle() ?: archive.sourceUrl,
+                status = when {
+                    active -> ClipboardArchiveDownloadRowStatus.Active
+                    queued -> ClipboardArchiveDownloadRowStatus.Waiting
+                    media.status == ClipboardArchiveMediaStatus.Pending -> ClipboardArchiveDownloadRowStatus.Waiting
+                    else -> ClipboardArchiveDownloadRowStatus.Failed
+                },
+                failureSummaryLabelRes = cooldown?.let {
+                    R.string.clipboard_history_archive_failure_rate_limited
+                } ?: media.failureSummaryLabelRes(),
+                progress = progress?.takeIf { active },
+                lastAttemptAtEpochMs = media.lastAttemptAtEpochMs,
+                retryAvailableAtEpochMs = cooldown?.retryAfterEpochMs,
+                canStop = active,
+                canRetry = !active && !queued && cooldown == null && media.status.isRetryableArchiveMediaStatus()
+            )
+        }
     }.sortedWith(
         compareBy<ClipboardArchiveDownloadListItem> {
             when (it.status) {
@@ -773,3 +775,66 @@ private fun ClipboardArchiveMedia.displayStatus(file: File?): ClipboardArchiveDi
         ClipboardArchiveMediaStatus.Missing,
         ClipboardArchiveMediaStatus.SkippedTooLarge -> ClipboardArchiveDisplayStatus.Retry
     }
+
+internal fun ClipboardLinkArchive.byline(): String =
+    listOfNotNull(metadata?.authorName ?: metadata?.authorHandle, providerLabel()).joinToString(" · ")
+
+internal data class ArchiveTile(val page: Int, val file: File?)
+
+// The final cell of a larger album is reserved for its +N overlay.
+internal fun List<ArchiveTile>.statusTileIndex(totalCount: Int): Int? =
+    indices.firstOrNull { this[it].file == null && (it != 3 || totalCount <= 4) }
+
+// Keep page numbers from the full manifest even if the grid skips missing files.
+internal fun ClipboardLinkArchive.previewTiles(files: List<File>): List<ArchiveTile> {
+    val byName = files.associateBy { it.name }
+    val saved = mutableListOf<ArchiveTile>()
+    val missing = mutableListOf<ArchiveTile>()
+    for((page, item) in media.sortedBy { it.sourceIndex }.withIndex()) {
+        val file = if(item.status == ClipboardArchiveMediaStatus.Saved) item.fileName?.let(byName::get) else null
+        if(file != null) {
+            saved.add(ArchiveTile(page, file))
+            if(saved.size == 4) break
+        } else if(missing.size < 4) {
+            missing.add(ArchiveTile(page, null))
+        }
+    }
+    return (saved + missing.take(4 - saved.size)).sortedBy { it.page }
+}
+
+internal data class ArchiveGallerySession(val keys: List<String>, val startKey: String, val startPage: Int)
+
+// Index posts only. A manifest with no media still needs a page for details and retry.
+internal class ArchiveGalleryIndex(val posts: List<ClipboardLinkArchive>) {
+    private val starts = IntArray(posts.size + 1)
+    init {
+        posts.forEachIndexed { index, archive ->
+            starts[index + 1] = starts[index] + archive.media.size.coerceAtLeast(1)
+        }
+    }
+    val size get() = starts.last()
+
+    fun startPage(session: ArchiveGallerySession): Int {
+        val index = posts.indexOfFirst { it.key == session.startKey }
+        if(index < 0) return 0
+        return (starts[index] + session.startPage).coerceAtMost(starts[index + 1] - 1)
+    }
+
+    fun page(index: Int): Page {
+        val match = starts.binarySearch(index)
+        val post = if(match >= 0) match else -match - 2
+        return Page(posts[post], starts[post], index - starts[post])
+    }
+
+    data class Page(val archive: ClipboardLinkArchive, val start: Int, val offset: Int)
+}
+
+internal class ArchiveSelection(visible: List<ClipboardLinkArchive>, keys: Set<String>) {
+    val posts = visible.filter { it.key in keys }
+    private val visibleKeys = posts.mapTo(mutableSetOf()) { it.key }
+
+    fun retryable(downloads: List<ClipboardArchiveDownloadListItem>) =
+        downloads.filter { it.canRetry && it.archiveKey in visibleKeys }
+
+    fun links(): String = posts.joinToString("\n") { it.sourceUrl }
+}

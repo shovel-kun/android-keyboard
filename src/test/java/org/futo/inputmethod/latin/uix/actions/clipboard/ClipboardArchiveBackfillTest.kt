@@ -496,15 +496,23 @@ class ClipboardArchiveBackfillTest {
     }
 
     @Test
-    fun archiveDeleteKeepsOnlySharedFilesStillReferencedByClips() {
+    fun archiveDeleteRetainsFilesReferencedByClipsOrOtherPosts() {
         val retainedClip = samplePixivEntry().copy(
             previewMediaFiles = listOf(ClipboardPreviewMedia("retained.jpg")),
             previewImageFile = null
         )
 
         val orphaned = orphanedSharedArchiveFileNamesAfterArchiveDelete(
-            archivedFileNames = setOf("retained.jpg", "orphaned.jpg"),
-            entries = listOf(retainedClip)
+            archivedFileNames = setOf("retained.jpg", "shared.jpg", "orphaned.jpg"),
+            entries = listOf(retainedClip),
+            remainingArchives = listOf(ClipboardLinkArchive(
+                key = "pixiv:456", provider = ClipboardPreviewProvider.PIXIV,
+                sourceUrl = "https://social.example/456",
+                media = listOf(ClipboardArchiveMedia(
+                    "https://social.example/shared.jpg", 0, "image/jpeg", "shared.jpg", ClipboardArchiveMediaStatus.Saved
+                )),
+                createdAtEpochMs = 1L, updatedAtEpochMs = 1L
+            ))
         )
 
         assertEquals(

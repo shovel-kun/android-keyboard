@@ -9,6 +9,9 @@ FUTO Keyboard is a privacy-focused Android keyboard forked from Android's LatinI
 ## Build Commands
 
 ```bash
+# Local clipboard screenshot gallery (see tools/clipboard-previews/README.md)
+tools/clipboard-previews/render.py
+
 # Debug (development)
 ./gradlew assembleUnstableDebug
 

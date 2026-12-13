@@ -368,7 +368,7 @@ private fun startupPreviewFetchTextSequence(entries: List<ClipboardEntry>): Sequ
 internal fun ClipboardEntry.matchesDeletedArchiveKey(archiveKey: String): Boolean =
     resolvedArchiveKey() == archiveKey
 
-private fun ClipboardEntry.resolvedArchiveKey(): String? =
+internal fun ClipboardEntry.resolvedArchiveKey(): String? =
     previewMetadata?.archiveKey() ?: archiveBackfillMetadata()?.archiveKey()
 
 private fun Context.pixivSessionIdForClipboardPreviews(): String? =
@@ -450,12 +450,13 @@ internal fun retainedPreviewTextAfterArchiveDelete(
 
 internal fun orphanedSharedArchiveFileNamesAfterArchiveDelete(
     archivedFileNames: Set<String>,
-    entries: List<ClipboardEntry>
+    entries: List<ClipboardEntry>,
+    remainingArchives: List<ClipboardLinkArchive>
 ): Set<String> {
-    val retainedClipFiles = referencedClipboardFileNames(entries)
+    val retainedFiles = referencedClipboardFileNames(entries) + referencedClipboardArchiveFileNames(remainingArchives)
     return archivedFileNames
         .flatMap { listOf(it, ClipboardUtil.thumbnailForName(it)) }
-        .filter { it !in retainedClipFiles }
+        .filter { it !in retainedFiles }
         .toSet()
 }
 
@@ -1702,38 +1703,30 @@ class ClipboardHistoryManager private constructor(
         }
     }
 
-    internal fun deleteArchive(archive: ClipboardLinkArchive, deleteClips: Boolean = false) {
-        deleteArchiveByKey(archive.key, deleteClips = deleteClips)
-    }
-
-    internal fun deleteArchiveDownload(item: ClipboardArchiveDownloadListItem) {
-        deleteArchiveDownloadMedia(item)
+    internal fun deleteArchives(keys: Set<String>, deleteClips: Boolean) {
+        deleteArchivesByKey(keys, deleteClips = deleteClips)
     }
 
     fun deleteArchiveForEntry(entry: ClipboardEntry) {
-        deleteArchiveByKey(archiveForEntry(entry)?.key ?: return)
+        deleteArchivesByKey(setOf(archiveForEntry(entry)?.key ?: return))
     }
 
-    private fun deleteArchiveByKey(
-        archiveKey: String,
+    private fun deleteArchivesByKey(
+        archiveKeys: Set<String>,
         existingMediaNames: Set<String> = currentArchiveFileNames(),
         updateEntries: Boolean = true,
         deleteClips: Boolean = false
     ) {
         coroutineScope.launch {
             val resolvedEntries = if(updateEntries) resolveClipboardEntryArchiveKeys() else null
-            val archive = linkArchives[archiveKey]
-            cancelArchiveDownloadState(archiveKey)
-            linkArchives.remove(archiveKey)
-            tombstoneArchiveKey(archiveKey, reason = "user")
-            val archivedFileNames = archive?.media.orEmpty().mapNotNull { it.fileName }.toSet()
-            val matchingEntryKeys = if(resolvedEntries != null) {
-                resolvedEntries.archiveKeyByEntryKey
-                    .filterValues { it == archiveKey }
-                    .keys
-            } else {
-                emptySet()
+            val archivedFileNames = archiveKeys.flatMapTo(mutableSetOf()) { key ->
+                cancelArchiveDownloadState(key)
+                val archive = linkArchives.remove(key)
+                tombstoneArchiveKey(key, reason = "user")
+                archive?.media.orEmpty().mapNotNull { it.fileName }
             }
+            val matchingEntryKeys = resolvedEntries?.archiveKeyByEntryKey
+                ?.filterValues { it in archiveKeys }?.keys.orEmpty()
             if(deleteClips) {
                 val entriesToRemove = clipboardHistory.filter { it.selectionKey() in matchingEntryKeys }
                 replaceEntries(clipboardHistory.filterNot { it.selectionKey() in matchingEntryKeys })
@@ -1743,15 +1736,17 @@ class ClipboardHistoryManager private constructor(
             }
             val tombstones = archiveTombstonesByKey.values.toList()
             val entriesSnapshot = clipboardHistory.toList()
+            val remainingArchives = linkArchives.values.toList()
             withContext(ClipboardIOContext) {
                 saveArchiveTombstones(tombstones)
-                deleteArchiveMetadataFile(archiveKey)
-                archivedFileNames.forEach { fileName ->
-                    File(context.clipboardArchiveDir, fileName).delete()
-                    File(context.clipboardArchiveDir, ClipboardUtil.thumbnailForName(fileName)).delete()
+                archiveKeys.forEach(::deleteArchiveMetadataFile)
+                val orphaned = orphanedSharedArchiveFileNamesAfterArchiveDelete(
+                    archivedFileNames, entriesSnapshot, remainingArchives
+                )
+                orphaned.forEach { name ->
+                    File(context.clipboardArchiveDir, name).delete()
+                    File(context.clipboardDir, name).delete()
                 }
-                orphanedSharedArchiveFileNamesAfterArchiveDelete(archivedFileNames, entriesSnapshot)
-                    .forEach { fileName -> File(context.clipboardDir, fileName).delete() }
                 refreshArchiveFileNames()
             }
             saveClipboard(reconcileBeforeSave = true)
@@ -1801,18 +1796,17 @@ class ClipboardHistoryManager private constructor(
         )
     }
 
-    private fun deleteArchiveDownloadMedia(item: ClipboardArchiveDownloadListItem) {
+    internal fun deleteArchiveDownload(item: ClipboardArchiveDownloadListItem) {
         val archive = updateArchiveWithCurrentStorageState(
             linkArchives[item.archiveKey] ?: return,
             currentArchiveFileNames()
         )
-        val remainingMedia = archive.media.filterNot {
-            it.sourceIndex == item.sourceIndex
-        }
-        if(remainingMedia.isEmpty()) {
-            deleteArchiveByKey(item.archiveKey)
-            return
-        }
+        // Removing the last item requires the separate post deletion confirmation.
+        val removed = archive.media.singleOrNull {
+            it.sourceIndex == item.sourceIndex && it.sourceUrl == item.sourceUrl
+        } ?: return
+        if(archive.media.size == 1 || !removed.status.isRetryableArchiveMediaStatus()) return
+        val remainingMedia = archive.media - removed
 
         val updated = archive.copy(
             media = remainingMedia,
@@ -1893,9 +1887,7 @@ class ClipboardHistoryManager private constructor(
                 val existingMediaNames = withContext(ClipboardIOContext) {
                     existingClipboardMediaFileNames(context.clipboardDir)
                 }
-                archiveKeysToDelete.forEach {
-                    deleteArchiveByKey(it, existingMediaNames, updateEntries = false)
-                }
+                deleteArchivesByKey(archiveKeysToDelete.toSet(), existingMediaNames, updateEntries = false)
             }
         }
     }

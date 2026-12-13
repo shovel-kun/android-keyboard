@@ -2,6 +2,7 @@ package org.futo.inputmethod.latin.uix.actions.clipboard
 
 import android.content.Context
 import android.graphics.BitmapFactory
+import androidx.collection.LruCache
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -19,7 +20,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -44,13 +44,12 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.collection.LruCache
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.futo.inputmethod.latin.R
 import org.futo.inputmethod.latin.uix.actions.fonttyper.SuperheroRenderer
 import org.futo.inputmethod.latin.uix.theme.Typography
-import java.io.File
 
 private const val ClipboardCardMaxBitmapEdge = 768
 
@@ -492,7 +491,7 @@ private fun ClipboardEntryActionRow(
         Spacer(modifier = Modifier.weight(1f))
 
         if(selectionMode) {
-            ClipboardEntrySelectionIndicator(isSelected = isSelected)
+            ClipboardSelectionIndicator(isSelected)
         } else {
             ClipboardEntryOptionalAction(
                 visible = showPreviewAction && onPreview != null,
@@ -548,35 +547,6 @@ private fun ClipboardEntryActionRow(
                         modifier = Modifier.size(16.dp)
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ClipboardEntrySelectionIndicator(isSelected: Boolean) {
-    Surface(
-        modifier = Modifier.size(28.dp),
-        shape = CircleShape,
-        color = if(isSelected) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f)
-        },
-        border = if(isSelected) {
-            null
-        } else {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
-        }
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            if(isSelected) {
-                Icon(
-                    painter = painterResource(R.drawable.check),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(14.dp)
-                )
             }
         }
     }

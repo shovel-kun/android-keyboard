@@ -8,36 +8,48 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -51,16 +63,23 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.CancellationException
@@ -79,6 +98,8 @@ import org.futo.inputmethod.latin.uix.settings.pages.PaymentSurfaceHeading
 import org.futo.inputmethod.latin.uix.settings.useDataStore
 import org.futo.inputmethod.latin.uix.settings.useDataStoreValue
 
+private data class ClipPreview(val entryKey: String, val page: Int)
+
 private data class ClipboardArchiveColorAnalysis(
     val fileKeys: List<String> = emptyList(),
     val colorsByArchiveKey: Map<String, Set<ClipboardArchiveColorFilter>> = emptyMap()
@@ -92,6 +113,7 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
     val uiState = rememberClipboardUiState(manager)
     val showPinnedOnTop = useDataStoreValue(ClipboardShowPinnedOnTop)
     val useSingleColumn = useDataStoreValue(ClipboardSingleColumn)
+    val compactGrid = useDataStore(ClipboardArchiveCompact)
     val offlineMode = useDataStoreValue(ClipboardOfflineMode)
     val skipDeleteConfirmation = useDataStoreValue(ClipboardSkipDeleteConfirmation)
     val imageTaggingEnabled = useDataStoreValue(ClipboardImageTaggingEnabled)
@@ -101,9 +123,10 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
     val archiveSortDirection = ClipboardArchiveSortDirection.fromStoredValue(archiveSortDirectionSetting.value)
 
     val query = remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
     var debouncedQuery by remember { mutableStateOf("") }
     var activeFilter by remember { mutableStateOf(ClipboardHistoryFilter.All) }
-    var activeMode by remember { mutableStateOf(ClipboardHistoryContentMode.Clips) }
+    var activeMode by remember { mutableStateOf(ClipboardHistoryContentMode.Archives) }
     var archiveProviderFilter by remember { mutableStateOf(ClipboardArchiveProviderFilter.All) }
     var archiveStatusFilter by remember { mutableStateOf(ClipboardArchiveStatusFilter.All) }
     var archiveMediaFilter by remember { mutableStateOf(ClipboardMediaFilter.All) }
@@ -118,9 +141,9 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
     var archiveStorageMessage by remember { mutableStateOf<String?>(null) }
     var archiveStorageRefresh by remember { mutableIntStateOf(0) }
     val selectedKeys = remember { mutableStateListOf<String>() }
-    var selectionMode by remember { mutableStateOf(false) }
-    var previewEntryKey by remember { mutableStateOf<String?>(null) }
-    var previewArchiveKey by remember { mutableStateOf<String?>(null) }
+    val selectionMode by remember { derivedStateOf { selectedKeys.isNotEmpty() } }
+    var clipPreview by remember { mutableStateOf<ClipPreview?>(null) }
+    var gallery by remember { mutableStateOf<ArchiveGallerySession?>(null) }
     var deleteRequest by remember { mutableStateOf<DeleteRequest?>(null) }
     var archiveDeleteRequest by remember { mutableStateOf<ArchiveDeleteRequest?>(null) }
     var downloadsVisible by remember { mutableStateOf(false) }
@@ -130,13 +153,8 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
     var appliedCompletionVersion by remember { mutableIntStateOf(0) }
     var contentHeight by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
-    val imeInsets = WindowInsets.ime
-    val searchEditing by remember(density, imeInsets) {
-        derivedStateOf { searchEditor.focused && imeInsets.getBottom(density) > 0 }
-    }
     val clipsGridState = rememberLazyStaggeredGridState()
     val archivesGridState = rememberLazyStaggeredGridState()
-    val activeGridState = if(activeMode == ClipboardHistoryContentMode.Clips) clipsGridState else archivesGridState
     val archiveBackfillInProgress by manager.archiveBackfillInProgress
     val archiveBackfillRemainingCount by manager.archiveBackfillRemainingCount
     val storageInventory by manager.clipboardStorageInventory
@@ -225,13 +243,6 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
     val hasArchiveRecords by remember {
         derivedStateOf { allArchives.isNotEmpty() }
     }
-    val filterCounts by remember {
-        derivedStateOf {
-            ClipboardHistoryFilter.entries.associateWith { filter ->
-                allEntries.count { filter.matches(it) }
-            }
-        }
-    }
     val searchIndex by rememberUpdatedState(manager.searchIndex)
     val filteredEntries by remember {
         derivedStateOf { allEntries.filter { activeFilter.matches(it) } }
@@ -253,7 +264,7 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
         text = query.value,
         controller = searchEditor,
         index = searchIndex,
-        enabled = uiState.historyVisible && !selectionMode,
+        enabled = searching && uiState.historyVisible && !selectionMode,
         candidateArchiveKeys = { suggestionQuery ->
             if(activeMode == ClipboardHistoryContentMode.Archives) {
                 filteredArchives.filter { searchIndex.matches(it, suggestionQuery) }.map { it.key }
@@ -264,19 +275,22 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
         }
     )
     LaunchedEffect(tagSearch.queryText, searchEditor.completionVersion) {
-        if(appliedCompletionVersion == searchEditor.completionVersion) delay(150L)
+        if(tagSearch.queryText.isNotEmpty() && appliedCompletionVersion == searchEditor.completionVersion) delay(150L)
         appliedCompletionVersion = searchEditor.completionVersion
         val normalizedQuery = tagSearch.queryText.trim().lowercase()
         if(debouncedQuery != normalizedQuery) {
-            clipsGridState.requestScrollToItem(0)
-            archivesGridState.requestScrollToItem(0)
+            val grid = if(activeMode == ClipboardHistoryContentMode.Archives) archivesGridState else clipsGridState
+            grid.requestScrollToItem(0)
             debouncedQuery = normalizedQuery
         }
     }
     val parsedQuery = remember(debouncedQuery) { parseClipboardSearch(debouncedQuery) }
     val currentQuery by rememberUpdatedState(parsedQuery)
+    val clipResults by remember {
+        derivedStateOf { ClipboardClipResults(allEntries, searchIndex, currentQuery) }
+    }
     val visibleEntries by remember {
-        derivedStateOf { filteredEntries.filter { searchIndex.matches(it, currentQuery) } }
+        derivedStateOf { clipResults.entriesFor(activeFilter) }
     }
     val visibleArchives by remember {
         derivedStateOf { filteredArchives.filter { searchIndex.matches(it, currentQuery) } }
@@ -289,6 +303,9 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
             }
         }
     }
+    val hasImagesForOcr by remember {
+        derivedStateOf { allArchives.any { it.mediaNeedingOcr().isNotEmpty() } }
+    }
     val archiveDownloadItems by remember {
         derivedStateOf {
             if(downloadsVisible) {
@@ -298,27 +315,19 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
             }
         }
     }
-    val archiveDownloadActionCount by remember {
-        derivedStateOf {
-            if(downloadsVisible) {
-                archiveDownloadItems.size
-            } else {
-                archiveUiSnapshot.downloadActionCount
-            }
-        }
-    }
-    val archiveFiltersActive by remember(archiveSortMode, archiveSortDirection) {
+    val archiveFiltersActive by remember {
         derivedStateOf {
             archiveProviderFilter != ClipboardArchiveProviderFilter.All ||
                 archiveStatusFilter != ClipboardArchiveStatusFilter.All ||
                 archiveMediaFilter != ClipboardMediaFilter.All ||
-                archiveColorFilter != ClipboardArchiveColorFilter.All ||
-                archiveSortMode != ClipboardArchiveSortMode.ClipDate ||
-                archiveSortDirection != ClipboardArchiveSortDirection.Descending
+                archiveColorFilter != ClipboardArchiveColorFilter.All
         }
     }
     val visibleKeySet by remember {
-        derivedStateOf { visibleEntries.map { it.selectionKey() }.toSet() }
+        derivedStateOf {
+            if(activeMode == ClipboardHistoryContentMode.Archives) visibleArchives.mapTo(mutableSetOf()) { it.key }
+            else visibleEntries.mapTo(mutableSetOf()) { it.selectionKey() }
+        }
     }
     val selectedKeySet by remember {
         derivedStateOf { selectedKeys.toSet() }
@@ -335,7 +344,7 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
     val hasUnpinnedSelection by remember {
         derivedStateOf { selectedEntries.any { !it.pinned } }
     }
-    val canBrowseHistory = uiState.historyVisible && hasHistoryEntries
+    val canBrowseHistory = uiState.historyVisible && !manager.backupImportInProgress
 
     LaunchedEffect(hasHistoryEntries, hasArchiveRecords) {
         if(!hasHistoryEntries && hasArchiveRecords) {
@@ -345,16 +354,9 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
         }
     }
 
-    LaunchedEffect(visibleKeySet, canBrowseHistory) {
-        selectedKeys.retainAll { it in visibleKeySet }
-        if(selectedKeys.isEmpty()) {
-            selectionMode = false
-        }
-        if(activeMode != ClipboardHistoryContentMode.Clips || !canBrowseHistory) {
-            selectedKeys.clear()
-            selectionMode = false
-            previewEntryKey = null
-        }
+    LaunchedEffect(activeMode, visibleKeySet, canBrowseHistory) {
+        if(canBrowseHistory) selectedKeys.retainAll { it in visibleKeySet } else selectedKeys.clear()
+        if(activeMode != ClipboardHistoryContentMode.Clips || !canBrowseHistory) clipPreview = null
     }
 
     LaunchedEffect(
@@ -387,46 +389,43 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
         archivesGridState.requestScrollToItem(0)
     }
 
-    val keepControlsVisible = searchEditing || tagSearch.visible || selectionMode
+    val keepControlsVisible = searching || selectionMode
     val scrollControlsConnection = rememberScrollControlsConnection(
-        state = activeGridState,
+        state = clipsGridState,
         controlsVisible = clipboardControlsVisible,
         keepVisible = keepControlsVisible,
         onControlsVisibleChanged = { clipboardControlsVisible = it }
     )
 
-    val previewEntry = previewEntryKey?.let { key ->
+    val previewEntry = clipPreview?.entryKey?.let { key ->
         allEntries.firstOrNull { it.selectionKey() == key }
     }
-    val previewArchive = previewArchiveKey?.let { key ->
-        allArchives.firstOrNull { it.key == key }
-    }
-    val previewArchiveGalleryItems by remember {
-        derivedStateOf {
-            previewArchiveKey
-                ?.let { key -> allArchives.firstOrNull { it.key == key } }
-                ?.let(manager::archiveGalleryItems)
-                .orEmpty()
-        }
+    fun clearArchiveFilters() {
+        archiveProviderFilter = ClipboardArchiveProviderFilter.All
+        archiveStatusFilter = ClipboardArchiveStatusFilter.All
+        archiveMediaFilter = ClipboardMediaFilter.All
+        archiveColorFilter = ClipboardArchiveColorFilter.All
     }
 
     fun clearSelection() {
         selectedKeys.clear()
-        selectionMode = false
     }
 
     fun handleBack() {
         when {
             downloadsVisible -> downloadsVisible = false
             selectionMode -> clearSelection()
+            searching -> {
+                query.value = ""
+                searching = false
+                clipboardControlsVisible = true
+            }
             else -> navController.navigateUp()
         }
     }
 
-    fun toggleSelection(entry: ClipboardEntry) {
-        val key = entry.selectionKey()
+    fun toggleSelection(key: String) {
         if(key in selectedKeys) selectedKeys.remove(key) else selectedKeys.add(key)
-        selectionMode = selectedKeys.isNotEmpty()
     }
 
     fun requestDelete(entries: List<ClipboardEntry>) {
@@ -435,9 +434,8 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
         if(shouldSkipDeleteConfirmation(skipDeleteConfirmation, entries)) {
             manager.removeAll(entries)
             selectedKeys.removeAll(entries.map { it.selectionKey() }.toSet())
-            if(selectedKeys.isEmpty()) selectionMode = false
-            if(previewEntryKey != null && entries.any { it.selectionKey() == previewEntryKey }) {
-                previewEntryKey = null
+            if(clipPreview != null && entries.any { it.selectionKey() == clipPreview?.entryKey }) {
+                clipPreview = null
             }
         } else {
             deleteRequest = if(entries.size == 1) {
@@ -448,7 +446,7 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
         }
     }
 
-    BackHandler(enabled = selectionMode || downloadsVisible) {
+    BackHandler(enabled = selectionMode || downloadsVisible || searching) {
         handleBack()
     }
     BackHandler(enabled = tagSearch.visible) {
@@ -457,50 +455,50 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
     }
 
     Column(modifier = Modifier.fillMaxSize().onSizeChanged { contentHeight = it.height }) {
-        ClipboardHistoryTitle(
-            title = if(selectionMode) {
-                if(selectedKeys.isEmpty()) {
-                    context.getString(R.string.clipboard_history_select_items)
-                } else {
-                    context.getString(R.string.clipboard_history_selected_count, selectedKeys.size)
-                }
-            } else if(downloadsVisible) {
-                context.getString(R.string.clipboard_history_downloads_title)
-            } else {
-                context.getString(R.string.typing_settings_enable_clipboard_history)
-            },
-            onBack = ::handleBack,
-            badgeCount = archiveDownloadItems.size.takeIf { downloadsVisible },
-            actions = {
-                if(!manager.backupImportInProgress && !selectionMode && !downloadsVisible && uiState.historyEnabled && uiState.historyVisible) {
-                    TextButton(
-                        onClick = {
-                            archiveStorageMessage = null
-                            archiveStorageCleanupError = false
-                            archiveStorageVisible = true
-                        }
-                    ) {
-                        Text(stringResource(R.string.clipboard_cleanup_open))
+        when {
+            !canBrowseHistory -> ClipboardHistoryTitle(stringResource(R.string.clipboard_browser_title), ::handleBack)
+            downloadsVisible -> ClipboardHistoryTitle(
+                stringResource(R.string.clipboard_history_downloads_title), ::handleBack, archiveDownloadItems.size
+            )
+            selectionMode -> ClipboardHistoryTitle(
+                stringResource(R.string.clipboard_history_selected_count, selectedKeys.size), ::handleBack
+            )
+            searching -> ClipboardSearchBar(
+                mode = activeMode, query = query, controller = searchEditor,
+                count = if(activeMode == ClipboardHistoryContentMode.Archives) visibleArchives.size else visibleEntries.size,
+                onBack = ::handleBack, archiveFiltersActive = archiveFiltersActive,
+                onShowFilters = { archiveFiltersVisible = true }
+            )
+            else -> ClipboardBrowserTitle(
+                mode = activeMode,
+                onModeSelected = { activeMode = it },
+                onSearch = { searching = true },
+                archiveDownloadActionCount = archiveUiSnapshot.downloadActionCount,
+                archiveFiltersActive = archiveFiltersActive,
+                onShowFilters = { archiveFiltersVisible = true },
+                compact = compactGrid.value,
+                onToggleGrid = if(useSingleColumn) null else {
+                    {
+                        archivesGridState.requestScrollToItem(archivesGridState.firstVisibleItemIndex)
+                        compactGrid.setValue(!compactGrid.value)
                     }
-                    IconButton(onClick = { downloadsVisible = true }) {
-                        BadgedBox(
-                            badge = {
-                                if(archiveDownloadActionCount > 0) {
-                                    Badge {
-                                        Text(archiveDownloadActionCount.toString())
-                                    }
-                                }
-                            }
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.clipboard_manager),
-                                contentDescription = stringResource(R.string.clipboard_history_downloads_open)
-                            )
-                        }
-                    }
-                }
-            }
-        )
+                },
+                onExtract = if(manager.ocrRequests.value.isEmpty() && hasImagesForOcr) {
+                    manager::extractExistingArchiveText
+                } else null,
+                tagCount = if(imageTaggingEnabled && archiveActivitySnapshot.imageTaggingState.remainingCount == 0) {
+                    archiveUiSnapshot.imageTagEligibleCount
+                } else 0,
+                onTag = manager::tagExistingArchiveImages,
+                onBack = ::handleBack,
+                onCleanup = {
+                    archiveStorageMessage = null
+                    archiveStorageCleanupError = false
+                    archiveStorageVisible = true
+                },
+                onDownloads = { downloadsVisible = true }
+            )
+        }
 
         when {
             manager.backupImportInProgress -> {
@@ -509,12 +507,17 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
 
             downloadsVisible && uiState.historyEnabled && uiState.historyVisible -> {
                 ClipboardArchiveDownloadsScreen(
-                    items = archiveDownloadItems,
+                    items = archiveDownloadItems, previews = archiveUiSnapshot.previewFilesByArchiveKey,
                     providerFilter = archiveDownloadProviderFilter,
                     modifier = Modifier.weight(1f),
                     onProviderFilterSelected = { archiveDownloadProviderFilter = it },
                     onRetry = if(offlineMode) null else { item -> manager.retryArchiveMedia(item) },
-                    onDelete = { manager.deleteArchiveDownload(it) },
+                    onDelete = { item ->
+                        if(item.mediaCount > 1) manager.deleteArchiveDownload(item)
+                        else manager.linkArchives[item.archiveKey]?.let { post ->
+                            archiveDeleteRequest = ArchiveDeleteRequest(listOf(post))
+                        }
+                    },
                     onRetryAll = if(offlineMode) null else { items -> manager.retryAllArchiveDownloads(items) },
                     onStop = { manager.stopArchiveDownload(it) },
                     onStopAll = { items -> items.forEach { manager.stopArchiveDownload(it) } }
@@ -599,109 +602,44 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
                 }
             }
 
-            !hasHistoryEntries && !hasArchiveRecords -> {
-                ScrollableList(modifier = Modifier.weight(1f)) {
-                    PaymentSurface(isPrimary = true) {
-                        PaymentSurfaceHeading(title = stringResource(R.string.typing_settings_enable_clipboard_history))
-                        ParagraphText(stringResource(R.string.clipboard_history_empty))
-                    }
-                }
+            activeMode == ClipboardHistoryContentMode.Clips && !hasHistoryEntries && !hasArchiveRecords -> {
+                ClipboardEmptyHistory(Modifier.weight(1f))
             }
 
             else -> {
-                ClipboardScrollControlsVisibility(visible = clipboardControlsVisible || keepControlsVisible) {
-                    Box(Modifier.padding(8.dp)) {
-                        SettingsTextEdit(
-                            text = query,
-                            icon = {
-                                Icon(
-                                    Icons.Default.Search,
-                                    contentDescription = stringResource(R.string.settings_search_menu_title)
-                                )
-                            },
-                            trailingContent = if(
-                                query.value.isNotBlank() ||
-                                (activeMode == ClipboardHistoryContentMode.Archives && !selectionMode)
-                            ) {
-                                {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        if(query.value.isNotBlank()) {
-                                            IconButton(onClick = { query.value = "" }) {
-                                                Icon(
-                                                    Icons.Default.Clear,
-                                                    contentDescription = stringResource(R.string.clipboard_history_clear_search)
-                                                )
-                                            }
-                                        }
-                                        if(activeMode == ClipboardHistoryContentMode.Archives && !selectionMode) {
-                                            ClipboardArchiveFilterButton(
-                                                filtersActive = archiveFiltersActive,
-                                                onClick = { archiveFiltersVisible = true }
-                                            )
-                                        }
-                                    }
-                                }
-                            } else {
-                                null
-                            },
-                            placeholder = stringResource(R.string.clipboard_history_search_placeholder),
+                ClipboardBrowserControls(
+                    visible = clipboardControlsVisible || keepControlsVisible,
+                    selectionMode = selectionMode,
+                    activeMode = activeMode,
+                    activeFilter = activeFilter,
+                    filterCounts = clipResults.counts,
+                    onFilterSelected = { activeFilter = it },
+                    suggestions = {
+                        if(searching) ClipboardTagSuggestions(
+                            search = tagSearch,
                             controller = searchEditor,
-                            autocorrect = false,
-                            forceQwerty = true
+                            height = with(density) { (contentHeight / 3).toDp() }.coerceAtMost(192.dp),
+                            onFinish = { keyboardController?.hide() }
                         )
                     }
-
-                    ClipboardTagSuggestions(
-                        search = tagSearch,
-                        controller = searchEditor,
-                        height = with(density) { (contentHeight / 3).toDp() }.coerceAtMost(192.dp),
-                        onFinish = { keyboardController?.hide() }
-                    )
-
-                    if(!selectionMode) {
-                        ClipboardHistoryModeRow(
-                            mode = activeMode,
-                            clipCount = allEntries.size,
-                            archiveCount = allArchives.size,
-                            onModeSelected = {
-                                activeMode = it
-                                if(it == ClipboardHistoryContentMode.Archives) {
-                                    clearSelection()
-                                    previewEntryKey = null
-                                }
-                            }
-                        )
+                ) {
+                    if(archiveBackfillInProgress) {
+                        ClipboardArchiveBackfillStatus(remainingCount = archiveBackfillRemainingCount)
                         Spacer(modifier = Modifier.height(8.dp))
-                        if(archiveBackfillInProgress) {
-                            ClipboardArchiveBackfillStatus(remainingCount = archiveBackfillRemainingCount)
-                            Spacer(modifier = Modifier.height(8.dp))
-                        }
-                        if(uiState.fetchMissingVisible && !selectionMode) {
-                            ClipboardFetchMissingBar(manager = manager)
-                        }
-                        if(activeMode == ClipboardHistoryContentMode.Archives && imageTaggingEnabled) {
-                            ClipboardImageTaggingStatus(
-                                state = archiveActivitySnapshot.imageTaggingState,
-                                eligibleCount = archiveUiSnapshot.imageTagEligibleCount,
-                                onTagExisting = manager::tagExistingArchiveImages
-                            )
-                        }
-                        if(activeMode == ClipboardHistoryContentMode.Archives) {
-                            ClipboardOcrStatus(
-                                hasEligibleImages = allArchives.any { it.mediaNeedingOcr().isNotEmpty() },
-                                remaining = manager.ocrRequests.value.size,
-                                onExtract = manager::extractExistingArchiveText,
-                                onCancel = manager::cancelTextExtraction
-                            )
-                        }
-                        if(activeMode == ClipboardHistoryContentMode.Clips) {
-                            ClipboardHistoryFilterRow(
-                                activeFilter = activeFilter,
-                                counts = filterCounts,
-                                onFilterSelected = { activeFilter = it }
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                        }
+                    }
+                    if(uiState.fetchMissingVisible && !selectionMode) {
+                        ClipboardFetchMissingBar(manager = manager)
+                    }
+                    if(activeMode == ClipboardHistoryContentMode.Archives && imageTaggingEnabled) {
+                        ClipboardImageTaggingStatus(
+                            state = archiveActivitySnapshot.imageTaggingState
+                        )
+                    }
+                    if(activeMode == ClipboardHistoryContentMode.Archives) {
+                        ClipboardOcrStatus(
+                            remaining = manager.ocrRequests.value.size,
+                            onCancel = manager::cancelTextExtraction
+                        )
                     }
                 }
 
@@ -714,17 +652,24 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
                         useSingleColumn = useSingleColumn,
                         selectionMode = selectionMode,
                         selectedKeys = selectedKeySet,
-                        manager = manager,
+                        previewLoadingByText = manager.previewLoadingByText,
+                        expectedPreviewMediaCount = manager::expectedPreviewMediaCount,
+                        canRetryPreview = manager::canRetryPreview,
+                        canRearchive = manager::canRearchive,
+                        onPin = manager::onTogglePin,
+                        onRetryPreview = manager::retryPreviewForEntry,
+                        onRearchive = manager::rearchiveEntry,
                         previewState = uiState.previewState,
+                        onClearSearch = if(query.value.isBlank()) null else { { query.value = "" } },
                         onResetFilter = { activeFilter = ClipboardHistoryFilter.All },
-                        onToggleSelection = ::toggleSelection,
-                        onOpenPreview = { previewEntryKey = it.selectionKey() },
+                        onToggleSelection = { toggleSelection(it.selectionKey()) },
+                        onOpenPreview = { entry, page -> clipPreview = ClipPreview(entry.selectionKey(), page) },
                         onDelete = { requestDelete(listOf(it)) },
                         onCopy = { copyTextClip(context, it) }
                     )
 
                     ClipboardHistoryContentMode.Archives -> ClipboardArchivesContent(
-                        modifier = Modifier.weight(1f).nestedScroll(scrollControlsConnection),
+                        modifier = Modifier.weight(1f),
                         gridState = archivesGridState,
                         visibleArchives = visibleArchives,
                         previewFilesByKey = archivePreviewFilesByKey,
@@ -734,17 +679,15 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
                         useSingleColumn = useSingleColumn,
                         loadingArchiveKeys = archiveActivitySnapshot.loadingArchiveKeys,
                         progressByArchiveKey = archiveActivitySnapshot.progressByArchiveKey,
-                        onResetFilters = {
-                            archiveProviderFilter = ClipboardArchiveProviderFilter.All
-                            archiveStatusFilter = ClipboardArchiveStatusFilter.All
-                            archiveMediaFilter = ClipboardMediaFilter.All
-                            archiveColorFilter = ClipboardArchiveColorFilter.All
-                            archiveSortModeSetting.setValue(ClipboardArchiveSortMode.ClipDate.storedValue)
-                            archiveSortDirectionSetting.setValue(ClipboardArchiveSortDirection.Descending.storedValue)
+                        compact = compactGrid.value && !useSingleColumn,
+                        onClearSearch = if(query.value.isBlank()) null else { { query.value = "" } },
+                        onResetFilters = if(archiveFiltersActive) ::clearArchiveFilters else null,
+                        onOpen = { archive, page ->
+                            gallery = ArchiveGallerySession(visibleArchives.map { it.key }, archive.key, page)
                         },
-                        onOpen = { previewArchiveKey = it.key },
                         onRetry = if(offlineMode) null else { archive -> manager.retryArchive(archive) },
-                        onDelete = { archiveDeleteRequest = ArchiveDeleteRequest(it) }
+                        selectedKeys = selectedKeySet,
+                        onSelect = { toggleSelection(it.key) }
                     )
                 }
             }
@@ -756,13 +699,11 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
                 hasPinnedSelection = hasPinnedSelection,
                 hasUnpinnedSelection = hasUnpinnedSelection,
                 onSelectAll = {
-                    if(allVisibleSelected) {
+                    if(allVisibleSelected) clearSelection()
+                    else {
                         selectedKeys.clear()
-                    } else {
-                        selectedKeys.clear()
-                        selectedKeys.addAll(visibleEntries.map { it.selectionKey() })
+                        selectedKeys.addAll(visibleKeySet)
                     }
-                    selectionMode = selectedKeys.isNotEmpty()
                 },
                 onDeleteSelected = { requestDelete(selectedEntries) },
                 onPinSelected = {
@@ -774,36 +715,77 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
                     clearSelection()
                 }
             )
+        } else if(selectionMode && activeMode == ClipboardHistoryContentMode.Archives) {
+            val selection = remember(visibleArchives, selectedKeySet) {
+                ArchiveSelection(visibleArchives, selectedKeySet)
+            }
+            val retryable by remember(selection, offlineMode) {
+                derivedStateOf {
+                    if(offlineMode) emptyList() else selection.retryable(manager.archiveDownloadItemsForUi())
+                }
+            }
+            if(selection.posts.isNotEmpty()) ClipboardArchiveSelectionBar(
+                selectedCount = selection.posts.size,
+                allSelected = selection.posts.size == visibleArchives.size,
+                onSelectAll = {
+                    selectedKeys.clear()
+                    if(selection.posts.size < visibleArchives.size) selectedKeys.addAll(visibleKeySet)
+                },
+                onCopy = {
+                    copyArchiveLink(context, selection.links())
+                    clearSelection()
+                },
+                onRetry = if(retryable.isEmpty()) null else {
+                    {
+                        manager.retryAllArchiveDownloads(retryable)
+                        clearSelection()
+                    }
+                },
+                onDelete = { archiveDeleteRequest = ArchiveDeleteRequest(selection.posts) }
+            )
         }
     }
 
     previewEntry?.let { entry ->
         ClipboardHistoryImagePreviewDialog(
             entry = entry,
+            page = clipPreview?.page ?: 0,
             previewState = uiState.previewState,
             previewLoading = entry.text?.let { manager.previewLoadingByText[it] == true } == true,
-            onDismiss = { previewEntryKey = null },
+            onDismiss = { clipPreview = null },
             onTogglePin = { manager.onTogglePin(entry) },
             onDelete = { requestDelete(listOf(entry)) },
             onShare = { file, mimeType -> shareMediaFile(context, file, mimeType) }
         )
     }
 
-    previewArchive?.let { archive ->
-        ClipboardArchiveGalleryDialog(
-            archive = archive,
-            items = previewArchiveGalleryItems,
-            loading = archive.key in archiveActivitySnapshot.loadingArchiveKeys,
-            progress = archiveActivitySnapshot.progressByArchiveKey[archive.key],
-            onDismiss = { previewArchiveKey = null },
-            onRetry = if(offlineMode) null else { { manager.retryArchive(archive) } },
-            onTagImage = { manager.tagArchiveMedia(archive.key, it.media.sourceIndex) },
-            extractingIndices = manager.ocrRequests.value.filter { it.archiveKey == archive.key }
-                .map { it.sourceIndex }.toSet(),
-            onExtractText = { manager.extractArchiveText(archive.key, it.media.sourceIndex) },
-            onDelete = { archiveDeleteRequest = ArchiveDeleteRequest(archive) },
-            onShare = { shareArchiveMedia(context, it) }
-        )
+    gallery?.let { session ->
+        val posts = remember(session, allArchives) {
+            val byKey = allArchives.associateBy { it.key }
+            session.keys.mapNotNull(byKey::get)
+        }
+        if(posts.isEmpty()) {
+            LaunchedEffect(session) { gallery = null }
+        } else {
+            Dialog(
+                onDismissRequest = { gallery = null },
+                properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+            ) {
+                ClipboardArchiveGallery(
+                    session = session,
+                    posts = posts,
+                    activity = archiveActivitySnapshot,
+                    itemsFor = manager::archiveGalleryItems,
+                    onDismiss = { gallery = null },
+                    onRetry = if(offlineMode) null else { archive -> manager.retryArchive(archive) },
+                    onTagImage = manager::tagArchiveMedia,
+                    extracting = manager.ocrRequests.value,
+                    onExtractText = manager::extractArchiveText,
+                    onDelete = { archiveDeleteRequest = ArchiveDeleteRequest(it) },
+                    onShare = { shareArchiveMedia(context, it) }
+                )
+            }
+        }
     }
 
     deleteRequest?.let { request ->
@@ -817,9 +799,8 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
                 }
                 manager.removeAll(entries)
                 selectedKeys.removeAll(entries.map { it.selectionKey() }.toSet())
-                if(selectedKeys.isEmpty()) selectionMode = false
-                if(previewEntryKey != null && entries.any { it.selectionKey() == previewEntryKey }) {
-                    previewEntryKey = null
+                if(clipPreview != null && entries.any { it.selectionKey() == clipPreview?.entryKey }) {
+                    clipPreview = null
                 }
                 deleteRequest = null
             }
@@ -829,21 +810,24 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
     archiveDeleteRequest?.let { request ->
         ClipboardArchiveDeleteConfirmationDialog(
             request = request,
-            storedBytes = storageInventory.archiveBytesByKey[request.archive.key] ?: 0L,
-            hasClip = manager.clipboardHistory.any { it.matchesDeletedArchiveKey(request.archive.key) },
+            storedBytes = request.keys.sumOf { storageInventory.archiveBytesByKey[it] ?: 0L },
+            hasClip = remember(request, manager.clipboardHistory.toList()) {
+                manager.clipboardHistory.any { it.resolvedArchiveKey() in request.keys }
+            },
             onDismiss = { archiveDeleteRequest = null },
             onConfirm = { deleteClips ->
-                manager.deleteArchive(request.archive, deleteClips = deleteClips)
-                if(previewArchiveKey == request.archive.key) {
-                    previewArchiveKey = null
-                }
+                manager.deleteArchives(request.keys, deleteClips = deleteClips)
+                clearSelection()
+                gallery = null
                 archiveDeleteRequest = null
             }
         )
     }
 
     if(archiveFiltersVisible) {
+        @OptIn(ExperimentalMaterial3Api::class)
         ClipboardArchiveFilterSheet(
+            resultCount = if(archiveColorAnalysisInProgress) null else visibleArchives.size,
             providerFilter = archiveProviderFilter,
             statusFilter = archiveStatusFilter,
             mediaFilter = archiveMediaFilter,
@@ -856,19 +840,13 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
             onColorFilterSelected = { archiveColorFilter = it },
             onSortModeSelected = { archiveSortModeSetting.setValue(it.storedValue) },
             onSortDirectionSelected = { archiveSortDirectionSetting.setValue(it.storedValue) },
-            onResetFilters = {
-                archiveProviderFilter = ClipboardArchiveProviderFilter.All
-                archiveStatusFilter = ClipboardArchiveStatusFilter.All
-                archiveMediaFilter = ClipboardMediaFilter.All
-                archiveColorFilter = ClipboardArchiveColorFilter.All
-                archiveSortModeSetting.setValue(ClipboardArchiveSortMode.ClipDate.storedValue)
-                archiveSortDirectionSetting.setValue(ClipboardArchiveSortDirection.Descending.storedValue)
-            },
+            onResetFilters = ::clearArchiveFilters,
             onDismiss = { archiveFiltersVisible = false }
         )
     }
 
     if(archiveStorageVisible) {
+        @OptIn(ExperimentalMaterial3Api::class)
         ClipboardArchiveStorageSheet(
             inventory = storageInventory,
             downloadsActive = manager.hasActiveArchiveDownloads(),
@@ -937,6 +915,194 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
 }
 
 @Composable
+internal fun ClipboardBrowserTitle(
+    mode: ClipboardHistoryContentMode,
+    onModeSelected: (ClipboardHistoryContentMode) -> Unit,
+    onSearch: () -> Unit,
+    archiveDownloadActionCount: Int,
+    archiveFiltersActive: Boolean,
+    onShowFilters: () -> Unit,
+    compact: Boolean,
+    onToggleGrid: (() -> Unit)?,
+    onExtract: (() -> Unit)?,
+    tagCount: Int,
+    onTag: () -> Unit,
+    onBack: () -> Unit,
+    onCleanup: () -> Unit,
+    onDownloads: () -> Unit
+) {
+    val archive = mode == ClipboardHistoryContentMode.Archives
+    val clips = stringResource(R.string.clipboard_history_mode_clips)
+    val archives = stringResource(R.string.clipboard_history_mode_archives)
+    val gridLabel = stringResource(if(compact) R.string.clipboard_archive_captions else R.string.clipboard_archive_compact)
+    val measurer = rememberTextMeasurer()
+    val style = MaterialTheme.typography.titleMedium
+    var menuOpen by remember(mode) { mutableStateOf(false) }
+
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Reserve Back, Search, More and both tab labels before fitting optional 48 dp actions.
+        val tabsWidth = with(LocalDensity.current) {
+            listOf(clips, archives).sumOf { label ->
+                (measurer.measure(label, style).size.width + 12.dp.roundToPx()).coerceAtLeast(48.dp.roundToPx())
+            }.toDp()
+        }
+        val (filtersVisible, gridVisible, downloadsVisible) = clipboardHeaderActions(
+            slots = ((maxWidth - tabsWidth - 48.dp * 3) / 48.dp).toInt(),
+            archive = archive,
+            canToggleGrid = onToggleGrid != null,
+            downloadCount = archiveDownloadActionCount
+        )
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 56.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ClipboardBackButton(onBack)
+            Row(Modifier.weight(1f).selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
+                ClipboardModeTab(clips, !archive) { onModeSelected(ClipboardHistoryContentMode.Clips) }
+                ClipboardModeTab(archives, archive) { onModeSelected(ClipboardHistoryContentMode.Archives) }
+            }
+            IconButton(onClick = onSearch) {
+                Icon(Icons.Default.Search, stringResource(if(archive) R.string.clipboard_search_archive else R.string.clipboard_search_clips))
+            }
+            if(gridVisible && onToggleGrid != null) {
+                IconButton(onClick = onToggleGrid) {
+                    Icon(painterResource(if(compact) R.drawable.clipboard_captions else R.drawable.clipboard_compact), gridLabel)
+                }
+            }
+            if(filtersVisible) ClipboardArchiveFilterButton(archiveFiltersActive, onShowFilters)
+            if(downloadsVisible) {
+                IconButton(onClick = onDownloads) {
+                    BadgedBox(badge = {
+                        Badge { Text(if(archiveDownloadActionCount > 99) "99+" else archiveDownloadActionCount.toString()) }
+                    }) {
+                        Icon(painterResource(R.drawable.clipboard_download), stringResource(R.string.clipboard_history_downloads_open))
+                    }
+                }
+            }
+            Box {
+                IconButton(onClick = { menuOpen = true }) {
+                    BadgedBox(badge = {
+                        if(!downloadsVisible && archiveDownloadActionCount > 0) Badge()
+                    }) {
+                        Icon(Icons.Default.MoreVert, stringResource(R.string.clipboard_archive_more))
+                    }
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    @Composable
+                    fun Action(label: String, run: () -> Unit) {
+                        DropdownMenuItem(text = { Text(label) }, onClick = {
+                            menuOpen = false
+                            run()
+                        })
+                    }
+                    if(!downloadsVisible) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.clipboard_history_downloads_title)) },
+                            trailingIcon = {
+                                if(archiveDownloadActionCount > 0) Badge { Text(archiveDownloadActionCount.toString()) }
+                            },
+                            onClick = { menuOpen = false; onDownloads() }
+                        )
+                    }
+                    if(archive) {
+                        if(!filtersVisible) Action(stringResource(R.string.clipboard_history_archive_filter_open), onShowFilters)
+                        if(!gridVisible && onToggleGrid != null) Action(gridLabel, onToggleGrid)
+                        if(onExtract != null) Action(stringResource(R.string.clipboard_ocr_extract_existing), onExtract)
+                        if(tagCount > 0) Action(stringResource(R.string.clipboard_history_tag_existing_images, tagCount), onTag)
+                    }
+                    Action(stringResource(R.string.clipboard_cleanup_open), onCleanup)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClipboardModeTab(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.heightIn(min = 52.dp).widthIn(min = 48.dp)
+            .selectable(selected, role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        val color = if(selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+        Column(Modifier.width(IntrinsicSize.Max)) {
+            Text(
+                label, color = color, style = MaterialTheme.typography.titleMedium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 14.dp, bottom = 11.dp)
+            )
+            Box(Modifier.fillMaxWidth().height(3.dp).background(if(selected) color else Color.Transparent, CircleShape))
+        }
+    }
+}
+
+@Composable
+internal fun ClipboardSearchBar(
+    mode: ClipboardHistoryContentMode,
+    query: MutableState<String>,
+    controller: ActionTextEditController,
+    count: Int,
+    onBack: () -> Unit,
+    archiveFiltersActive: Boolean,
+    onShowFilters: () -> Unit
+) {
+    val archive = mode == ClipboardHistoryContentMode.Archives
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+        ClipboardBackButton(onBack)
+        Box(Modifier.weight(1f)) {
+            SettingsTextEdit(
+                searchField = true, text = query,
+                icon = { Icon(Icons.Default.Search, null) },
+                trailingContent = if(query.value.isEmpty()) null else {
+                    {
+                        IconButton(onClick = { query.value = "" }) {
+                            Icon(Icons.Default.Clear, stringResource(R.string.clipboard_history_clear_search))
+                        }
+                    }
+                },
+                placeholder = stringResource(if(archive) R.string.clipboard_search_archive else R.string.clipboard_search_clips),
+                controller = controller, autocorrect = false, forceQwerty = true,
+                autofocus = !LocalInspectionMode.current && remember { query.value.isEmpty() }
+            )
+        }
+        Text(count.toString(), Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.labelLarge)
+        if(archive) ClipboardArchiveFilterButton(archiveFiltersActive, onShowFilters)
+    }
+}
+
+@Composable
+internal fun ClipboardEmptyHistory(modifier: Modifier) {
+    ClipboardEmptyState(
+        modifier = modifier, title = stringResource(R.string.clipboard_empty_title),
+        body = stringResource(R.string.clipboard_history_empty), icon = R.drawable.clipboard_manager
+    )
+}
+
+@Composable
+internal fun ClipboardBrowserControls(
+    visible: Boolean,
+    selectionMode: Boolean,
+    activeMode: ClipboardHistoryContentMode,
+    activeFilter: ClipboardHistoryFilter,
+    filterCounts: Map<ClipboardHistoryFilter, Int>,
+    onFilterSelected: (ClipboardHistoryFilter) -> Unit,
+    suggestions: @Composable () -> Unit,
+    status: @Composable () -> Unit
+) {
+    if(selectionMode) return
+    suggestions()
+    status()
+    if(activeMode == ClipboardHistoryContentMode.Clips) {
+        ClipboardScrollControlsVisibility(visible) {
+            Box(Modifier.padding(vertical = 6.dp)) {
+                ClipboardHistoryFilterRow(activeFilter, filterCounts, onFilterSelected)
+            }
+        }
+    }
+}
+
+@Composable
 private fun ClipboardScrollControlsVisibility(
     visible: Boolean,
     content: @Composable () -> Unit
@@ -987,7 +1153,7 @@ private fun rememberScrollControlsConnection(
 }
 
 @Composable
-private fun ClipboardClipsContent(
+internal fun ClipboardClipsContent(
     modifier: Modifier,
     gridState: LazyStaggeredGridState,
     visibleEntries: List<ClipboardEntry>,
@@ -995,27 +1161,28 @@ private fun ClipboardClipsContent(
     useSingleColumn: Boolean,
     selectionMode: Boolean,
     selectedKeys: Collection<String>,
-    manager: ClipboardHistoryManager,
+    previewLoadingByText: Map<String, Boolean>,
+    expectedPreviewMediaCount: (ClipboardEntry) -> Int?,
+    canRetryPreview: (ClipboardEntry) -> Boolean,
+    canRearchive: (ClipboardEntry) -> Boolean,
+    onPin: (ClipboardEntry) -> Unit,
+    onRetryPreview: (ClipboardEntry) -> Unit,
+    onRearchive: (ClipboardEntry) -> Unit,
     previewState: ClipboardPreviewState,
+    onClearSearch: (() -> Unit)?,
     onResetFilter: () -> Unit,
     onToggleSelection: (ClipboardEntry) -> Unit,
-    onOpenPreview: (ClipboardEntry) -> Unit,
+    onOpenPreview: (ClipboardEntry, Int) -> Unit,
     onDelete: (ClipboardEntry) -> Unit,
     onCopy: (ClipboardEntry) -> Unit
 ) {
     if(visibleEntries.isEmpty()) {
-        ScrollableList(modifier = modifier) {
-            PaymentSurface(isPrimary = true) {
-                PaymentSurfaceHeading(title = stringResource(R.string.clipboard_history_no_results_title))
-                ParagraphText(stringResource(R.string.clipboard_history_no_results_text))
-                if(activeFilter != ClipboardHistoryFilter.All) {
-                    OutlinedButton(
-                        onClick = onResetFilter,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(stringResource(R.string.clipboard_history_reset_filters))
-                    }
-                }
+        val onClearFilters = onResetFilter.takeIf { activeFilter != ClipboardHistoryFilter.All }
+        if(onClearSearch == null && onClearFilters == null) {
+            ClipboardEmptyHistory(modifier)
+        } else {
+            ClipboardEmptyState(modifier, stringResource(R.string.clipboard_history_no_results_title)) {
+                ClipboardEmptyActions(onClearSearch, onClearFilters)
             }
         }
         return
@@ -1024,62 +1191,39 @@ private fun ClipboardClipsContent(
     LazyVerticalStaggeredGrid(
         modifier = modifier.fillMaxWidth(),
         state = gridState,
-        columns = if(useSingleColumn) {
+        columns = if(useSingleColumn || LocalDensity.current.fontScale > 1.3f) {
             StaggeredGridCells.Fixed(1)
         } else {
             StaggeredGridCells.Adaptive(160.dp)
         },
-        verticalItemSpacing = 4.dp,
-        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+        verticalItemSpacing = ClipboardGridGap,
+        horizontalArrangement = Arrangement.spacedBy(ClipboardGridGap)
     ) {
         items(visibleEntries, key = { it.lazyListKey() }) { entry ->
             val isSelected = entry.selectionKey() in selectedKeys
-            val canPreview = previewState.showsEmbed &&
-                (entry.backingFile != null || entry.previewMedia().isNotEmpty())
-
-            ClipboardEntryView(
-                modifier = Modifier.fillMaxWidth(),
-                clipboardEntry = entry,
-                previewMediaTotalCount = manager.expectedPreviewMediaCount(entry),
-                previewLoading = previewState.showsEmbed &&
-                    entry.text?.let { manager.previewLoadingByText[it] == true } == true,
-                embedDisplayMode = previewState.embedDisplayMode,
-                onPaste = {
-                    when {
-                        selectionMode -> onToggleSelection(entry)
-                        canPreview -> onOpenPreview(entry)
-                        entry.text != null -> onCopy(entry)
-                    }
-                },
-                onRemove = { onDelete(entry) },
-                onPin = { manager.onTogglePin(entry) },
-                onCopy = { onCopy(entry) },
-                onRetryPreview = { manager.retryPreviewForEntry(entry) },
-                onRearchive = { manager.rearchiveEntry(entry) },
-                onLongClick = { onToggleSelection(entry) },
-                showWrapAction = false,
-                showCopyAction = !selectionMode && entry.text != null && canPreview,
-                showRetryPreviewAction = !selectionMode &&
-                    previewState.linkPreviewsEnabled &&
-                    entry.shouldShowManualPreviewRetry() &&
-                    entry.text?.let { manager.previewLoadingByText[it] != true } == true,
-                retryPreviewActionEnabled = manager.canRetryPreview(entry),
-                showRearchiveAction = !selectionMode &&
-                    previewState.linkPreviewsEnabled &&
-                    manager.canRearchive(entry),
-                showPinAction = !selectionMode,
-                showRemoveAction = !selectionMode,
-                showPreviewAction = false,
-                onPreview = { onOpenPreview(entry) },
-                selectionMode = selectionMode,
-                isSelected = isSelected
+            val loading = previewState.showsEmbed && entry.text?.let { previewLoadingByText[it] == true } == true
+            ClipboardClipTile(
+                entry = entry, state = previewState, loading = loading,
+                totalCount = expectedPreviewMediaCount(entry),
+                selection = if(selectionMode) isSelected else null,
+                onSelect = { onToggleSelection(entry) }, onOpen = { onOpenPreview(entry, it) },
+                onCopy = { onCopy(entry) }, onPin = { onPin(entry) }, onDelete = { onDelete(entry) },
+                onRetry = if(previewState.linkPreviewsEnabled && entry.shouldShowManualPreviewRetry() &&
+                    entry.text != null && previewLoadingByText[entry.text] != true) {
+                    { onRetryPreview(entry) }
+                } else null,
+                retryEnabled = canRetryPreview(entry),
+                onRearchive = if(previewState.linkPreviewsEnabled && canRearchive(entry)) {
+                    { onRearchive(entry) }
+                } else null
             )
         }
     }
 }
 
 @Composable
-private fun ClipboardArchivesContent(
+internal fun ClipboardArchivesContent(
     modifier: Modifier,
     gridState: LazyStaggeredGridState,
     visibleArchives: List<ClipboardLinkArchive>,
@@ -1090,51 +1234,38 @@ private fun ClipboardArchivesContent(
     useSingleColumn: Boolean,
     loadingArchiveKeys: Set<String>,
     progressByArchiveKey: Map<String, ClipboardArchiveDownloadProgress>,
-    onResetFilters: () -> Unit,
-    onOpen: (ClipboardLinkArchive) -> Unit,
+    compact: Boolean,
+    onClearSearch: (() -> Unit)?,
+    onResetFilters: (() -> Unit)?,
+    onOpen: (ClipboardLinkArchive, Int) -> Unit,
     onRetry: ((ClipboardLinkArchive) -> Unit)?,
-    onDelete: (ClipboardLinkArchive) -> Unit
+    selectedKeys: Set<String>,
+    onSelect: (ClipboardLinkArchive) -> Unit
 ) {
     if(colorAnalysisInProgress) {
-        ScrollableList(modifier = modifier) {
-            PaymentSurface(isPrimary = true) {
-                PaymentSurfaceHeading(
-                    title = stringResource(R.string.clipboard_history_archive_analyzing_colors)
-                )
-                ParagraphText(stringResource(R.string.clipboard_history_archive_analyzing_colors_description))
-            }
-        }
+        ClipboardEmptyState(
+            modifier, stringResource(R.string.clipboard_history_archive_analyzing_colors), loading = true
+        )
         return
     }
 
     if(visibleArchives.isEmpty()) {
-        ScrollableList(modifier = modifier) {
-            PaymentSurface(isPrimary = true) {
-                PaymentSurfaceHeading(title = stringResource(R.string.clipboard_history_no_results_title))
-                ParagraphText(
-                    stringResource(
-                        if(archiveBackfillInProgress) {
-                            R.string.clipboard_history_archive_backfill_saving
-                        } else {
-                            R.string.clipboard_history_archive_no_results
-                        }
-                    )
-                )
-                if(archiveBackfillInProgress) {
-                    ParagraphText(
-                        stringResource(
-                            R.string.clipboard_history_archive_backfill_remaining,
-                            archiveBackfillRemainingCount
-                        )
-                    )
-                }
-                OutlinedButton(
-                    onClick = onResetFilters,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(stringResource(R.string.clipboard_history_archive_reset_filters))
+        when {
+            archiveBackfillInProgress -> ClipboardEmptyState(
+                modifier,
+                title = stringResource(R.string.clipboard_history_archive_backfill_saving),
+                body = stringResource(R.string.clipboard_history_archive_backfill_remaining, archiveBackfillRemainingCount),
+                loading = true
+            ) { ClipboardEmptyActions(onClearSearch, onResetFilters) }
+            onClearSearch != null || onResetFilters != null -> {
+                ClipboardEmptyState(modifier, stringResource(R.string.clipboard_archive_no_matches)) {
+                    ClipboardEmptyActions(onClearSearch, onResetFilters)
                 }
             }
+            else -> ClipboardEmptyState(
+                modifier, title = stringResource(R.string.clipboard_archive_empty),
+                body = stringResource(R.string.clipboard_archive_empty_hint), icon = R.drawable.image
+            )
         }
         return
     }
@@ -1142,13 +1273,14 @@ private fun ClipboardArchivesContent(
     LazyVerticalStaggeredGrid(
         modifier = modifier.fillMaxWidth(),
         state = gridState,
-        columns = if(useSingleColumn) {
-            StaggeredGridCells.Fixed(1)
-        } else {
-            StaggeredGridCells.Adaptive(180.dp)
+        columns = when {
+            useSingleColumn -> StaggeredGridCells.Fixed(1)
+            compact -> StaggeredGridCells.Adaptive(104.dp)
+            else -> StaggeredGridCells.Adaptive(148.dp)
         },
-        verticalItemSpacing = 4.dp,
-        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp),
+        contentPadding = PaddingValues(horizontal = if(compact) 3.dp else 10.dp, vertical = 4.dp),
+        verticalItemSpacing = if(compact) 3.dp else 12.dp,
+        horizontalArrangement = Arrangement.spacedBy(if(compact) 3.dp else ClipboardGridGap)
     ) {
         items(
             items = visibleArchives,
@@ -1159,9 +1291,11 @@ private fun ClipboardArchivesContent(
                 previewFiles = previewFilesByKey[archive.key].orEmpty(),
                 loading = archive.key in loadingArchiveKeys,
                 progress = progressByArchiveKey[archive.key],
-                onOpen = { onOpen(archive) },
-                onRetry = onRetry?.let { retry -> { retry(archive) } },
-                onDelete = { onDelete(archive) }
+                compact = compact,
+                onOpen = { onOpen(archive, it) },
+                onRetry = if(selectedKeys.isEmpty()) onRetry?.let { retry -> { retry(archive) } } else null,
+                selected = if(selectedKeys.isEmpty()) null else archive.key in selectedKeys,
+                onSelect = { onSelect(archive) }
             )
         }
     }

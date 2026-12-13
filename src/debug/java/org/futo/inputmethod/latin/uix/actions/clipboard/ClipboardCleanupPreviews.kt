@@ -6,7 +6,10 @@ import android.graphics.Color as AndroidColor
 import android.graphics.Paint
 import android.graphics.Path
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SheetState
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -17,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.tooling.preview.Preview
 import java.io.File
 
@@ -56,6 +60,7 @@ private fun ClipboardCleanupErrorPreview() = ClipboardCleanupPreview(error = tru
 @Composable
 private fun ClipboardCleanupDownloadsPreview() = ClipboardCleanupPreview(downloads = true)
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ClipboardCleanupPreview(
     selected: Boolean = false,
@@ -71,7 +76,8 @@ private fun ClipboardCleanupPreview(
         val dir = File(context.filesDir, "cleanup-preview").apply { mkdirs() }
         (0..7).map { index ->
             val file = File(dir, "sample-$index.jpg")
-            writeCleanupSample(file, index)
+            if(index < 3) writeClipboardSample(file, index) else writeLandscape(file, index)
+            decodeClipboardBitmap(file)
             ClipboardStorageFile(file.name, "cleanup-preview/${file.name}", (8 - index) * 1_048_576L)
         }
     }
@@ -81,7 +87,11 @@ private fun ClipboardCleanupPreview(
     MaterialTheme(colorScheme = if(dark) darkColorScheme() else lightColorScheme()) {
         Surface {
             if(sheet) {
+                val density = LocalDensity.current
                 ClipboardArchiveStorageSheet(
+                    sheetState = remember(density) {
+                        SheetState(skipPartiallyExpanded = true, density = density, initialValue = SheetValue.Expanded)
+                    },
                     inventory = ClipboardStorageInventory.Empty.copy(unreferencedMediaFiles = files),
                     downloadsActive = downloads,
                     loading = loading,
@@ -124,7 +134,7 @@ private fun ClipboardCleanupPreview(
 }
 
 // Deterministic image fixtures exercise the real on-disk thumbnail loader without network access.
-private fun writeCleanupSample(file: File, index: Int) {
+internal fun writeClipboardSample(file: File, index: Int) {
     val bitmap = Bitmap.createBitmap(480, 480, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)

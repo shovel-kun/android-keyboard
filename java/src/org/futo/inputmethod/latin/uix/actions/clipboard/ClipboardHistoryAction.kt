@@ -64,6 +64,11 @@ val ClipboardShowPinnedOnTop = SettingsKey(
     false
 )
 
+internal val ClipboardArchiveCompact = SettingsKey(
+    booleanPreferencesKey("clipboard_archive_compact"),
+    false
+)
+
 val ClipboardSingleColumn = SettingsKey(
     booleanPreferencesKey("clipboard_history_single_column"),
     false

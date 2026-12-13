@@ -407,8 +407,6 @@ class LatinIME : InputMethodServiceCompose(), LatinIMELegacy.SuggestionStripCont
         val filter = IntentFilter(Intent.ACTION_USER_UNLOCKED)
         registerReceiver(unlockReceiver, filter)
 
-        Subtypes.addDefaultSubtypesIfNecessary(this)
-
         getSettingBlocking(THEME_KEY).let {
             val themeOption = getThemeOption(this, it).orDefault(this@LatinIME)
 
@@ -452,6 +450,7 @@ class LatinIME : InputMethodServiceCompose(), LatinIMELegacy.SuggestionStripCont
         }
 
         launchJob {
+            Subtypes.addDefaultSubtypesIfNecessary(this@LatinIME)
             val onNewSubtype: suspend (String) -> Unit = {
                 val activeSubtype = it.ifEmpty {
                     getSettingBlocking(SubtypesSetting).firstOrNull()
