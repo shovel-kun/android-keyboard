@@ -608,6 +608,32 @@ class ClipboardArchiveReducerTest {
     }
 
     @Test
+    fun savedTextOnlyTweetDoesNotOfferMediaRetryAfterReload() {
+        val body = "The last ferry leaves at six."
+        val manifest = checkNotNull(parseTwitterApiPreviewForTest(
+            """{"tweet":{"id":"123","url":"https://x.com/example/status/123","text":"$body"}}"""
+        ))
+        val archive = decodeClipboardArchive(encodeClipboardArchive(checkNotNull(newArchiveFromManifest(manifest))))
+        assertEquals(body, archive.textOnlyTweet())
+        assertEquals(ClipboardArchiveDisplayStatus.Complete, archive.displayStatus())
+        assertEquals(false, archive.canRefetchManifest())
+        assertEquals(false, archive.hasRetryableMedia())
+        assertEquals(0, archiveDownloadActionCount(listOf(archive)))
+
+        val metadata = checkNotNull(archive.metadata)
+        assertEquals(body, archive.copy(metadata = metadata.copy(imageCount = 0)).textOnlyTweet())
+        val unresolved = archive.copy(metadata = metadata.copy(bodyText = null))
+        assertEquals(null, unresolved.textOnlyTweet())
+        assertEquals(true, unresolved.canRefetchManifest())
+        val expectedPhoto = archive.copy(metadata = metadata.copy(imageCount = 1))
+        assertEquals(null, expectedPhoto.textOnlyTweet())
+        assertEquals(true, expectedPhoto.canRefetchManifest())
+        val missing = archive.copy(media = listOf(savedMedia().copy(status = ClipboardArchiveMediaStatus.Missing)))
+        assertEquals(null, missing.textOnlyTweet())
+        assertEquals(true, missing.hasRetryableMedia())
+    }
+
+    @Test
     fun manifestSeenWithNoTwitterMediaMarksArchiveComplete() {
         val archive = reduceArchive(
             archive = null,
@@ -628,7 +654,8 @@ class ClipboardArchiveReducerTest {
         assertEquals(true, archive.providerManifestAvailable)
         assertEquals(emptyList<ClipboardArchiveMedia>(), archive.media)
         assertEquals(ClipboardLinkArchiveStatus.Complete, archive.status)
-        assertEquals(true, archive.canRefetchManifest())
+        assertEquals("Fun fact:", archive.textOnlyTweet())
+        assertEquals(false, archive.canRefetchManifest())
     }
 
     @Test
@@ -736,7 +763,8 @@ class ClipboardArchiveReducerTest {
         assertEquals("Fetched body", updated.metadata?.bodyText)
         assertEquals("Fetched author", updated.metadata?.authorName)
         assertEquals(false, updated.hasRetryableMedia())
-        assertEquals(true, updated.canRefetchManifest())
+        assertEquals("Fetched body", updated.textOnlyTweet())
+        assertEquals(false, updated.canRefetchManifest())
     }
 
     @Test
@@ -784,7 +812,8 @@ class ClipboardArchiveReducerTest {
         assertEquals(ClipboardLinkArchiveStatus.Complete, updated.status)
         assertEquals(false, updated.hasAutoDownloadableMedia())
         assertEquals(false, updated.hasRetryableMedia())
-        assertEquals(true, updated.canRefetchManifest())
+        assertEquals("Fun fact:", updated.textOnlyTweet())
+        assertEquals(false, updated.canRefetchManifest())
     }
 
     @Test

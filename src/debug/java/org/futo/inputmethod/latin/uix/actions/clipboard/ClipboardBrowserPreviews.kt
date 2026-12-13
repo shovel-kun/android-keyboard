@@ -202,6 +202,14 @@ private fun ClipboardBrowserArchiveViewerLargeText() = ViewerPreview(3, 0)
 @Composable
 private fun ClipboardBrowserArchiveViewerFailure() = ViewerPreview(1, 2)
 
+@Preview(widthDp = 390, heightDp = 780)
+@Composable
+private fun ClipboardBrowserArchiveTweet() = ViewerPreview(14, 0)
+
+@Preview(widthDp = 390, heightDp = 780)
+@Composable
+private fun ClipboardBrowserArchiveTweets() = BrowserPreview(archive = true, provider = ClipboardArchiveProviderFilter.Twitter)
+
 @Composable
 private fun ViewerPreview(post: Int, page: Int) {
     val context = LocalContext.current
@@ -302,7 +310,8 @@ internal class BrowserSamples(dir: File) {
         post(ClipboardPreviewProvider.PIXIV, "211", "In the valley", "Mira Chen", 12),
         post(ClipboardPreviewProvider.MASTODON, "212", "Open studio", "Fern Studio", 2, 0),
         post(ClipboardPreviewProvider.REDDIT, "213", "Colour studies", "papertrail", 5, 8, 3),
-        post(ClipboardPreviewProvider.PIXIV, "214", "Harbour", "Ash Gray", 3)
+        post(ClipboardPreviewProvider.PIXIV, "214", "Harbour", "Ash Gray", 3),
+        post(ClipboardPreviewProvider.TWITTER, "215", "The ferry was late, so I had time to sketch the whole harbour twice.", "North Pier")
     )
     val files = archives.associate { archive ->
         archive.key to archive.media.mapNotNull { media -> media.fileName?.let { File(folder, it) } }

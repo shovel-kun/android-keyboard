@@ -608,6 +608,7 @@ internal fun ClipboardArchiveCard(
     onSelect: () -> Unit
 ) {
     val tiles = remember(archive, previewFiles) { archive.previewTiles(previewFiles) }
+    val tweet = archive.textOnlyTweet()
     val status = archive.displayStatus(loading)
     val selectLabel = stringResource(R.string.clipboard_history_select)
     val shape = if(compact) RoundedCornerShape(4.dp) else ClipboardTileShape
@@ -627,7 +628,16 @@ internal fun ClipboardArchiveCard(
             val hasPreview = tiles.any { it.file != null }
             val statusTile = if(status == ClipboardArchiveDisplayStatus.Complete) null
                 else tiles.statusTileIndex(archive.media.size)
-            if(!hasPreview) {
+            if(tweet != null) {
+                Text(
+                    tweet,
+                    modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer)
+                        .padding(if(compact) 8.dp else 12.dp)
+                        .padding(end = if(selected != null) 28.dp else 0.dp),
+                    style = if(compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+                    maxLines = if(compact) 5 else 8, overflow = TextOverflow.Ellipsis
+                )
+            } else if(!hasPreview) {
                 Box(
                     Modifier.fillMaxWidth().aspectRatio(1.8f).background(MaterialTheme.colorScheme.surfaceContainer),
                     contentAlignment = Alignment.Center
@@ -690,7 +700,7 @@ internal fun ClipboardArchiveCard(
         }
         if(!compact) {
             Column(Modifier.padding(start = 3.dp, end = 3.dp, top = 5.dp)) {
-                Text(
+                if(tweet == null) Text(
                     archive.displayTitle(), style = MaterialTheme.typography.titleSmall,
                     maxLines = if(LocalDensity.current.fontScale > 1.25f) 3 else 2, overflow = TextOverflow.Ellipsis
                 )

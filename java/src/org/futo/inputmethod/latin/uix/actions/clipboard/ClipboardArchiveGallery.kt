@@ -24,7 +24,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Info
@@ -48,6 +51,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -82,6 +86,7 @@ internal fun ClipboardArchiveGallery(
     val archive = current.archive
     val items = remember(archive) { itemsFor(archive) }
     val item = items.getOrNull(current.offset)
+    val tweet = archive.textOnlyTweet()
     val loading = archive.key in activity.loadingArchiveKeys
     val progress = activity.progressByArchiveKey[archive.key]
     val retry = onRetry?.takeIf { archive.hasRetryableMedia() || archive.canRefetchManifest() }
@@ -99,8 +104,8 @@ internal fun ClipboardArchiveGallery(
 
     ClipboardMediaViewer(
         pager = pager,
-        title = archive.displayTitle(),
-        subtitle = archive.byline(),
+        title = if(tweet != null) archive.byline() else archive.displayTitle(),
+        subtitle = if(tweet != null) null else archive.byline(),
         status = if(items.isNotEmpty() && (loading || archive.displayStatus() != ClipboardArchiveDisplayStatus.Complete)) {
             archiveSavedCountLabel(archive.savedMediaCount(), archive.expectedMediaCount(), progress)
         } else null,
@@ -112,7 +117,14 @@ internal fun ClipboardArchiveGallery(
         itemAt = { mediaAt(it)?.preview() },
         placeholder = { page, _ ->
             val missing = mediaAt(page)
+            val text = index.page(page).archive.textOnlyTweet()
             when {
+                text != null -> SelectionContainer(
+                    Modifier.widthIn(max = 600.dp).fillMaxWidth()
+                        .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp)
+                ) {
+                    Text(text, color = Color.White, style = MaterialTheme.typography.bodyLarge)
+                }
                 missing == null -> ClipboardArchiveGalleryPlaceholder(stringResource(R.string.clipboard_history_archive_no_media))
                 missing.file != null -> ClipboardArchiveGalleryPlaceholder(stringResource(R.string.clipboard_history_archive_unavailable))
                 else -> ClipboardArchiveGalleryPlaceholder(missing)
@@ -167,6 +179,10 @@ internal fun ClipboardArchiveGallery(
             }
         },
         actions = {
+            if(tweet != null) {
+                val context = LocalContext.current
+                GalleryAction(R.drawable.copy, R.string.clipboard_history_copy_text) { copyClipboardText(context, tweet) }
+            }
             if(item?.file == null && !loading && retry != null) {
                 GalleryAction(R.drawable.refresh_cw, R.string.clipboard_archive_retry) { retry(archive) }
             }
@@ -243,6 +259,7 @@ internal fun ClipboardMediaViewer(
 ) {
     var chrome by remember { mutableStateOf(true) }
     var expandedVideo by remember(video) { mutableStateOf(false) }
+    var headerHeight by remember { mutableIntStateOf(0) }
     var footerHeight by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val showActions = chrome && !expandedVideo
@@ -266,11 +283,22 @@ internal fun ClipboardMediaViewer(
             videoModifier = if(showActions) {
                 Modifier.padding(bottom = with(LocalDensity.current) { footerHeight.toDp() })
             } else Modifier.safeDrawingPadding(),
-            onMediaTap = { chrome = !chrome }, placeholder = placeholder
+            onMediaTap = { chrome = !chrome },
+            placeholder = { page, item ->
+                val inset = when {
+                    item != null -> Modifier
+                    !showActions -> Modifier.safeDrawingPadding()
+                    else -> with(LocalDensity.current) {
+                        Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                            .padding(top = headerHeight.toDp(), bottom = footerHeight.toDp())
+                    }
+                }
+                Box(inset, contentAlignment = Alignment.Center) { placeholder(page, item) }
+            }
         )
         AnimatedVisibility(showActions, enter = fadeIn(), exit = fadeOut()) {
             Row(
-                Modifier.fillMaxWidth()
+                Modifier.fillMaxWidth().onSizeChanged { headerHeight = it.height }
                     .background(Brush.verticalGradient(listOf(shade, Color.Transparent)))
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                     .padding(top = 6.dp, bottom = if(shortWindow) 14.dp else 32.dp),

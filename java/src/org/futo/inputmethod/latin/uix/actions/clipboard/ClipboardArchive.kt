@@ -247,9 +247,19 @@ fun ClipboardLinkArchive.savedPreviewMedia(): List<ClipboardPreviewMedia> =
 fun ClipboardLinkArchive.hasRetryableMedia(): Boolean =
     media.any { it.status.isRetryableArchiveMediaStatus() }
 
+// An empty list can also mean an incomplete fetch or a removed attachment.
+// Only treat a saved tweet as text-only when there is no evidence of media.
+internal fun ClipboardLinkArchive.textOnlyTweet(): String? {
+    if(provider != ClipboardPreviewProvider.TWITTER || !providerManifestAvailable || media.isNotEmpty()) return null
+    val post = metadata ?: return null
+    if((post.imageCount ?: 0) > 0 || post.selectedImageIndex != null || deletedMediaKeys.isNotEmpty()) return null
+    return post.bodyText?.takeIf { it.isNotBlank() } ?: post.title?.takeIf { it.isNotBlank() }
+}
+
 fun ClipboardLinkArchive.canRefetchManifest(): Boolean =
     providerManifestAvailable &&
         media.isEmpty() &&
+        textOnlyTweet() == null &&
         ClipboardLinkPreviewFetcher.supportsPreview(sourceUrl)
 
 fun ClipboardLinkArchive.hasAutoDownloadableMedia(): Boolean =
@@ -677,13 +687,21 @@ private fun reduceManifestSeen(
         existingMedia.filter { it.sourceIndex !in incomingSourceIndexes }
     }
 
+    // Some previews supply the tweet only as a snippet, which is not stored separately in the archive.
+    val snapshot = establishedArchive?.metadata ?: mergePreviewMetadataForArchive(archive?.metadata, metadata)
+    val savedMetadata = if(snapshot?.provider == ClipboardPreviewProvider.TWITTER &&
+        !unavailableManifest && manifest.mediaItems.isEmpty() &&
+        snapshot.bodyText.isNullOrBlank() && snapshot.title.isNullOrBlank()
+    ) {
+        snapshot.copy(bodyText = metadata.bodyText?.takeIf { it.isNotBlank() } ?: manifest.snippet)
+    } else snapshot
+
     return ClipboardLinkArchive(
         key = archive?.key ?: key,
         provider = archive?.provider ?: metadata.provider,
         sourceUrl = establishedArchive?.sourceUrl ?: metadata.sourceUrl ?: archive?.sourceUrl ?: sourceUrl,
         sourceId = establishedArchive?.sourceId ?: metadata.sourceId ?: archive?.sourceId,
-        metadata = establishedArchive?.metadata
-            ?: mergePreviewMetadataForArchive(archive?.metadata, manifest.metadata),
+        metadata = savedMetadata,
         media = normalizeArchiveMedia(manifestMedia + retainedMedia),
         referencedArchiveKeys = establishedArchive?.referencedArchiveKeys
             ?: referencedArchiveKeys.ifEmpty { archive?.referencedArchiveKeys.orEmpty() },
