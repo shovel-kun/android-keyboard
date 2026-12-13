@@ -52,6 +52,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -108,8 +109,16 @@ private data class ClipboardArchiveColorAnalysis(
 
 @Composable
 fun ClipboardHistoryScreen(navController: NavHostController = rememberNavController()) {
-    val context = LocalContext.current
     val manager = rememberClipboardHistoryManager()
+    // Drop old searches, selections, dialogs and gallery pages on both transitions.
+    key(manager.freshSince) {
+        ClipboardBrowser(navController, manager, clipsOnly = !manager.showFullHistory)
+    }
+}
+
+@Composable
+private fun ClipboardBrowser(navController: NavHostController, manager: ClipboardHistoryManager, clipsOnly: Boolean) {
+    val context = LocalContext.current
     val clipboardHistoryEnabled = useDataStore(ClipboardHistoryEnabled, blocking = true)
     val uiState = rememberClipboardUiState(manager)
     val showPinnedOnTop = useDataStoreValue(ClipboardShowPinnedOnTop)
@@ -127,7 +136,9 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
     var searching by remember { mutableStateOf(false) }
     var debouncedQuery by remember { mutableStateOf("") }
     var activeFilter by remember { mutableStateOf(ClipboardHistoryFilter.All) }
-    var activeMode by remember { mutableStateOf(ClipboardHistoryContentMode.Archives) }
+    var activeMode by remember {
+        mutableStateOf(if(clipsOnly) ClipboardHistoryContentMode.Clips else ClipboardHistoryContentMode.Archives)
+    }
     var archiveProviderFilter by remember { mutableStateOf(ClipboardArchiveProviderFilter.All) }
     var archiveStatusFilter by remember { mutableStateOf(ClipboardArchiveStatusFilter.All) }
     var archiveMediaFilter by remember { mutableStateOf(ClipboardMediaFilter.All) }
@@ -185,13 +196,16 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
     val allEntries by remember(manager) {
         derivedStateOf {
             sortedClipboardEntries(
-                entries = manager.clipboardHistory.toList(),
+                entries = manager.visibleHistory,
                 showPinnedOnTop = currentShowPinnedOnTop
             ).filter { it != DefaultClipboardEntry }
         }
     }
     val archiveUiSnapshot by remember {
-        derivedStateOf { manager.archiveUiSnapshot() }
+        derivedStateOf {
+            if(clipsOnly) ClipboardArchiveUiSnapshot(emptyList(), emptyMap(), 0, 0)
+            else manager.archiveUiSnapshot()
+        }
     }
     val archiveActivitySnapshot by remember {
         derivedStateOf { manager.archiveActivitySnapshot() }
@@ -200,7 +214,7 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
         derivedStateOf {
             sortedClipboardArchives(
                 archives = archiveUiSnapshot.archives,
-                entries = manager.clipboardHistory.toList(),
+                entries = manager.visibleHistory,
                 sortMode = currentArchiveSortMode,
                 sortDirection = currentArchiveSortDirection
             )
@@ -463,6 +477,17 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
                 onBack = ::handleBack, archiveFiltersActive = archiveFiltersActive,
                 onShowFilters = { archiveFiltersVisible = true }
             )
+            clipsOnly -> Row(
+                Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ClipboardBackButton(::handleBack)
+                Text(stringResource(R.string.clipboard_history_mode_clips), Modifier.weight(1f).padding(start = 6.dp),
+                    style = MaterialTheme.typography.titleMedium)
+                IconButton(onClick = { searching = true }) {
+                    Icon(Icons.Default.Search, stringResource(R.string.clipboard_search_clips))
+                }
+            }
             else -> ClipboardBrowserTitle(
                 mode = activeMode,
                 onModeSelected = { activeMode = it },
@@ -617,11 +642,11 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
                         )
                     }
                 ) {
-                    if(archiveBackfillInProgress) {
+                    if(!clipsOnly && archiveBackfillInProgress) {
                         ClipboardArchiveBackfillStatus(remainingCount = archiveBackfillRemainingCount)
                         Spacer(modifier = Modifier.height(8.dp))
                     }
-                    if(uiState.fetchMissingVisible && !selectionMode) {
+                    if(!clipsOnly && uiState.fetchMissingVisible && !selectionMode) {
                         ClipboardFetchMissingBar(manager = manager)
                     }
                     if(activeMode == ClipboardHistoryContentMode.Archives && imageTaggingEnabled) {

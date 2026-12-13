@@ -251,7 +251,7 @@ internal fun writeLandscape(file: File, index: Int) {
     bitmap.recycle()
 }
 
-private class BrowserSamples(dir: File) {
+internal class BrowserSamples(dir: File) {
     // Seed the same thumbnail cache the cards read on their first frame.
     val folder = File(dir, "browser-preview").apply { mkdirs() }
     private val pictures = List(13) { index ->

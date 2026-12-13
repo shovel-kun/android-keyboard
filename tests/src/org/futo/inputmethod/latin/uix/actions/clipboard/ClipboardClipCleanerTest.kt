@@ -87,8 +87,13 @@ class ClipboardClipCleanerTest {
                     context.getSettingBlocking(ClipboardCleanLinks) && !context.getSettingBlocking(ClipboardIncognitoMode)
                 }
                 val saved = "https://example.com/?id=cleaned-history"
+                val previousTimestamp = withContext(Dispatchers.Main) {
+                    manager.clipboardHistory.lastOrNull { it.text == saved }?.timestamp
+                }
                 withContext(Dispatchers.Main) { clipboard.setPrimaryClip(ClipData.newPlainText("test", "$saved&utm_source=test")) }
-                awaitCondition("Cleaned link saved to history") { manager.clipboardHistory.any { it.text == saved } }
+                awaitCondition("Cleaned link saved to history") {
+                    manager.clipboardHistory.any { it.text == saved && it.timestamp != previousTimestamp }
+                }
                 assertEquals(saved, clipboard.primaryClip!!.getItemAt(0).text.toString())
                 assertFalse(withContext(Dispatchers.Main) { manager.clipboardHistory.any { it.text == "$saved&utm_source=test" } })
             } finally {

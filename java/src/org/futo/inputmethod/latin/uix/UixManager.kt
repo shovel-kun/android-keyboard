@@ -122,6 +122,7 @@ import org.futo.inputmethod.latin.SupportsNavbarExtension
 import org.futo.inputmethod.latin.common.Constants
 import org.futo.inputmethod.latin.settings.Settings
 import org.futo.inputmethod.latin.suggestions.SuggestionStripViewListener
+import org.futo.inputmethod.latin.uix.actions.clipboard.ClipboardHistoryManager
 import org.futo.inputmethod.latin.uix.actions.ActionEditor
 import org.futo.inputmethod.latin.uix.actions.ActionRegistry
 import org.futo.inputmethod.latin.uix.actions.AllActions
@@ -416,6 +417,8 @@ class UixActionKeyboardManager(val uixManager: UixManager, val latinIME: LatinIM
     }
 
     override fun sendKeyEvent(keyCode: Int, metaState: Int) {
+        if(keyCode == KeyEvent.KEYCODE_V && metaState and KeyEvent.META_CTRL_ON != 0 &&
+            !ClipboardHistoryManager.getInstance(latinIME).canPastePrimaryClip()) return
         val event = Event.createDownUpKeyEvent(keyCode, metaState)
         latinIME.imeManager.getActiveIME(
             Settings.getInstance().current

@@ -24,7 +24,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment.Companion.CenterVertically
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.painter.Painter
@@ -51,6 +54,7 @@ import org.futo.inputmethod.latin.uix.actions.clipboard.ClipboardLinkPasteFormat
 import org.futo.inputmethod.latin.uix.actions.clipboard.ClipboardMastodonLinkPasteDomain
 import org.futo.inputmethod.latin.uix.actions.clipboard.ClipboardPixivLinkPasteDomain
 import org.futo.inputmethod.latin.uix.actions.clipboard.ClipboardXLinkPasteDomain
+import org.futo.inputmethod.latin.uix.actions.clipboard.canShowPrimaryClip
 import org.futo.inputmethod.latin.uix.actions.clipboard.separatedLinkPaste
 import org.futo.inputmethod.latin.uix.theme.Typography
 
@@ -241,7 +245,7 @@ fun RowScope.QuickClipView(state: QuickClipState, dismiss: () -> Unit) {
 }
 
 object QuickClip {
-    internal var timeOfDismissal = 0L
+    internal var timeOfDismissal by mutableLongStateOf(0L)
 
     // This shall be called when a quick clip is either used or it was dismissed.
     // It can be dismissed by typing something
@@ -324,26 +328,22 @@ object QuickClip {
         val firstItem = clip.getItemAt(0)
         if(firstItem == null) return null
 
-        if(cachedPreviousItem == firstItem) return cachedPreviousState?.let {
-            if(it.validUntil < System.currentTimeMillis()) it else null
+        val description = clip.description
+        val timestamp = description.timestamp
+        if(!canShowPrimaryClip(ClipboardHistoryManager.getInstance(context).freshSince, timestamp)) return null
+        val validUntil = timestamp + 60_000L
+        if(validUntil <= System.currentTimeMillis() || timestamp < timeOfDismissal) return null
+
+        if(cachedPreviousItem == firstItem && cachedPreviousState?.validUntil == validUntil) {
+            return cachedPreviousState
         }
 
-        val description = clip.description
-        if(description == null) return null
-
-        val timestamp = description.timestamp
-
-        // Only display if copied within the last minute
-        val minimumTimeForQuickClip = System.currentTimeMillis() - (60L * 1000L)
-        if(timestamp < minimumTimeForQuickClip || timestamp < timeOfDismissal) return null
-
-        val isSensitive = clip?.description?.extras?.getBoolean(
+        val isSensitive = description.extras?.getBoolean(
             ClipDescription.EXTRA_IS_SENSITIVE, false
         ) == true
 
         return getStateForItem(
-            // Valid for one minute
-            validUntil = System.currentTimeMillis() + (60L * 1000L),
+            validUntil = validUntil,
             item = firstItem,
             mimeTypes = description.mimeTypes,
             isSensitive = isSensitive

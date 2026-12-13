@@ -16,6 +16,16 @@ To iterate on one function, use its name directly. This updates the PNG in `buil
 ./gradlew -I tools/clipboard-previews/init.gradle composePreviewRender --preview '*ClipboardBrowserHistory'
 ```
 
+Use `--preview '*ClipboardKeyboard*'` to review the keyboard’s Clips panel at its actual height. Check that a post shows its media, excerpt and copied URL, that selection fits at 320 dp with large text, and that the empty state has no pasteable tiles.
+
+On a device, tap a post to paste its link. Tap the top-right `||` button to paste the link wrapped as a spoiler. Try both gestures on a pinned note, where the pin should appear at the top left. Standalone images should have no spoiler button. Long-press the note and add an image to the selection. Paste and spoiler should dim without moving the pin and delete buttons.
+
+## Fresh clipboard session
+
+Start with a synthetic pinned note and a saved post. Long-press the toolbar clipboard icon while an archive search is open. Check that the icon changes, the search closes and the keyboard and full-screen browser both show an empty Clips view. The previous Quick Clip should disappear and the keyboard’s paste shortcut should ignore the previous system clip.
+
+Copy a new note, then copy the pinned text again. Both should appear without a pin. Delete the second copy and restart the keyboard. Only the new note should remain visible. Long-press the same icon again and check that the original pin, the new note and the archive are all present. A second fresh session should start empty.
+
 ## Baselines
 
 Only run the following command when intentionally replacing the reference images after review. Ordinary renders leave them untouched.

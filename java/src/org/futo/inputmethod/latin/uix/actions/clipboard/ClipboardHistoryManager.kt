@@ -13,7 +13,6 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.core.net.toUri
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -531,6 +530,26 @@ class ClipboardHistoryManager private constructor(
 
     private val clipboardManager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     val clipboardHistory = mutableStateListOf<ClipboardEntry>()
+    internal var freshSince by mutableStateOf<Long?>(null)
+        private set
+    internal val showFullHistory: Boolean get() = freshSince == 0L
+    internal val visibleHistory by derivedStateOf {
+        visibleClipboardEntries(clipboardHistory.toList(), freshSince)
+    }
+
+    internal fun toggleFreshSession() {
+        val previous = freshSince ?: return
+        val next = if(previous == 0L) System.currentTimeMillis() else 0L
+        freshSince = next
+        QuickClip.markQuickClipDismissed()
+        coroutineScope.launch { context.setSetting(ClipboardFreshSince, next) }
+    }
+
+    internal fun canPastePrimaryClip(): Boolean {
+        if(showFullHistory) return true
+        return canShowPrimaryClip(freshSince, clipboardManager.primaryClipDescription?.timestamp ?: 0L)
+    }
+
     val linkArchives = mutableStateMapOf<String, ClipboardLinkArchive>()
     internal var searchIndex by mutableStateOf(ClipboardSearchIndex())
         private set
@@ -588,13 +607,16 @@ class ClipboardHistoryManager private constructor(
             val cleanLinks = context.getSettingBlocking(ClipboardCleanLinks)
             if(!cleanLinks && !shouldImportClipboardChanges()) return
 
+            val session = freshSince ?: 0L
             clipboardChangeJob = coroutineScope.launch {
                 val clip = readPrimaryClip() ?: return@launch
+                // A delayed change notification must not re-import the pre-handoff clip as new.
+                if(!canShowPrimaryClip(freshSince, clip.description.timestamp)) return@launch
                 if(cleanLinks) {
                     val cleaned = withContext(Dispatchers.Default) { cleanClipboardClip(clip) }
                     if(backupImportInProgress) return@launch
                     if(!sameClipboardContents(clip, readPrimaryClip())) return@launch
-                    if(cleaned != null && context.getSettingBlocking(ClipboardCleanLinks)) {
+                    if(cleaned != null && session == freshSince && context.getSettingBlocking(ClipboardCleanLinks)) {
                         clipboardManager.setPrimaryClip(cleaned)
                         // The resulting notification imports the cleaned clip once.
                         return@launch
@@ -611,12 +633,14 @@ class ClipboardHistoryManager private constructor(
                     clipboardImport.text != null -> importTextEntry(
                         clipboardImport.timestamp,
                         clipboardImport.text,
-                        clipboardImport.mimeTypes
+                        clipboardImport.mimeTypes,
+                        session = session
                     )
                     clipboardImport.uri != null -> importMediaEntry(
                         clipboardImport.timestamp,
                         clipboardImport.uri,
-                        clipboardImport.mimeTypes
+                        clipboardImport.mimeTypes,
+                        session = session
                     )
                 }
             }
@@ -717,7 +741,7 @@ class ClipboardHistoryManager private constructor(
             )
         }
 
-    private fun importTextEntry(timestamp: Long, rawText: String, mimeTypes: List<String>) {
+    private fun importTextEntry(timestamp: Long, rawText: String, mimeTypes: List<String>, session: Long) {
         if(backupImportInProgress) return
         val text = ClipboardLinkPreviewFetcher.normalizedTextForClipboardImport(rawText)
         val existingEntries = clipboardHistory.filter { it.text == text }
@@ -730,6 +754,7 @@ class ClipboardHistoryManager private constructor(
         val newEntry = ClipboardEntry(
             timestamp = timestamp,
             pinned = isAlreadyPinned,
+            sessionCopy = preservedEntry.copiedInSession(session),
             text = text,
             uri = null,
             mimeTypes = mimeTypes,
@@ -796,7 +821,8 @@ class ClipboardHistoryManager private constructor(
         timestamp: Long,
         uri: Uri,
         mimeTypes: List<String>,
-        imagesOnly: Boolean = false
+        imagesOnly: Boolean = false,
+        session: Long = freshSince ?: 0L
     ) {
         val entry = try {
             withContext(Dispatchers.IO) {
@@ -809,7 +835,8 @@ class ClipboardHistoryManager private constructor(
         entry ?: return
 
         entry.backingFile?.let(::noteClipboardMediaFileSaved)
-        upsertClipboardMediaEntry(clipboardHistory, entry)
+        val previous = if(session == 0L) null else clipboardHistory.lastOrNull { it.backingFile == entry.backingFile }
+        upsertClipboardMediaEntry(clipboardHistory, entry.copy(sessionCopy = previous.copiedInSession(session)))
         saveClipboard(reconcileBeforeSave = true)
     }
 
@@ -1836,13 +1863,17 @@ class ClipboardHistoryManager private constructor(
     }
 
     fun onPaste(item: ClipboardEntry) {
-        val itemPos = clipboardHistory.indexOf(item).coerceAtLeast(0)
-        clipboardHistory.removeAll { it == item }
-        clipboardHistory.add(itemPos, item.copy(timestamp = System.currentTimeMillis()))
+        // The fresh view can have a different pin indicator from the saved entry.
+        val index = clipboardHistory.indexOfLast {
+            if(item.text != null) it.text == item.text else it.backingFile == item.backingFile
+        }
+        if(index < 0) return
+        clipboardHistory[index] = clipboardHistory[index].copy(timestamp = System.currentTimeMillis())
         saveClipboard(reconcileBeforeSave = true)
     }
 
     fun onTogglePin(item: ClipboardEntry) {
+        if(item.sessionAt(freshSince) != null) return setPinned(listOf(item), !item.pinned)
         val itemKey = item.selectionKey()
         coroutineScope.launch {
             pinMutationMutex.withLock {
@@ -1883,11 +1914,15 @@ class ClipboardHistoryManager private constructor(
     fun removeAll(items: Collection<ClipboardEntry>) {
         if(items.isEmpty()) return
 
+        val session = freshSince ?: return
         val itemsToRemove = items.toList()
         coroutineScope.launch {
             val resolvedEntries = resolveClipboardEntryArchiveKeys()
-            val archiveKeysToDelete = archiveKeysOnlyReferencedBy(itemsToRemove, resolvedEntries)
-            applyEntryMutations(itemsToRemove) { null }
+            val deleted = itemsToRemove.filter { it.sessionAt(session)?.previousPin == null }
+            val archiveKeysToDelete = archiveKeysOnlyReferencedBy(deleted, resolvedEntries).filter { key ->
+                session == 0L || (linkArchives[key]?.createdAtEpochMs ?: 0L) > session
+            }
+            applyEntryMutations(itemsToRemove) { it.afterRemoval(session) }
             clearPrimaryClipIfNeeded(itemsToRemove)
 
             if(archiveKeysToDelete.isNotEmpty()) {
@@ -1903,22 +1938,17 @@ class ClipboardHistoryManager private constructor(
         if(items.isEmpty()) return
 
         val now = System.currentTimeMillis()
-        fun updated(entry: ClipboardEntry): ClipboardEntry =
-            if(entry.pinned == pinned) {
-                entry
-            } else {
-                entry.copy(
-                    pinned = pinned,
-                    timestamp = now
-                )
-            }
+        val session = freshSince
+        fun updated(entry: ClipboardEntry) = entry.withSessionPin(session, pinned, now)
 
         val itemsSnapshot = items.toList()
         coroutineScope.launch {
             pinMutationMutex.withLock {
                 val itemKeys = itemsSnapshot.map { it.selectionKey() }.toSet()
-                val affectedEntries = clipboardHistory.filter { it.selectionKey() in itemKeys }
-                withContext(ClipboardPinIOContext) {
+                val affectedEntries = clipboardHistory.filter {
+                    it.selectionKey() in itemKeys && it.sessionAt(session)?.previousPin != true
+                }
+                if(affectedEntries.isNotEmpty()) withContext(ClipboardPinIOContext) {
                     pinMutationJournal.record(
                         affectedEntries.flatMap { listOf(it, updated(it)) },
                         pinned
@@ -2054,6 +2084,9 @@ Swap: ${describeClipboardStorageFile("swap", clipboardFileSwap)}
     }
 
     private suspend fun loadClipboard() = loadMutex.withLock {
+        if(freshSince == null && context.isDirectBootUnlocked) {
+            freshSince = context.getUnlockedSetting(ClipboardFreshSince)
+        }
         loadClipboardLocked()
     }
 

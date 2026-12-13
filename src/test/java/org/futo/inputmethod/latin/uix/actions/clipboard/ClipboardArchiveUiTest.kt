@@ -126,6 +126,31 @@ class ClipboardArchiveUiTest {
     }
 
     @Test
+    fun keyboardClips_excludesThePlaceholderAndKeepsNewestFirstWithinEachGroup() {
+        val first = sampleTwitterEntry("1", 1L).copy(pinned = true)
+        val second = sampleTwitterEntry("2", 2L).copy(pinned = true)
+        val latest = sampleTwitterEntry("3", 3L).copy(pinned = false)
+        val entries = listOf(DefaultClipboardEntry, first, second, latest)
+        assertEquals(listOf(latest, second, first), keyboardClips(entries, pinnedFirst = false, pinnedOnly = false))
+        assertEquals(listOf(second, first, latest), keyboardClips(entries, pinnedFirst = true, pinnedOnly = false))
+        assertEquals(listOf(second, first), keyboardClips(entries, pinnedFirst = false, pinnedOnly = true))
+        assertTrue(keyboardClips(listOf(DefaultClipboardEntry), pinnedFirst = true, pinnedOnly = true).isEmpty())
+    }
+
+    @Test
+    fun keyboardLink_showsPostTextAlongsideMediaAndPastesTheCopiedUrl() {
+        val metadata = ClipboardPreviewMetadata(ClipboardPreviewProvider.TWITTER, title = "Weekend", bodyText = "At the coast")
+        val link = sampleTwitterEntry("1", 1L).copy(
+            text = "https://social.example/post/1", previewImageFile = "coast.jpg",
+            previewText = metadata.title, previewMetadata = metadata
+        )
+        assertEquals("At the coast", link.keyboardExcerpt())
+        assertEquals(link.text, clipboardSelectionText(listOf(link)))
+        assertEquals("Weekend", link.copy(previewMetadata = metadata.copy(bodyText = null)).keyboardExcerpt())
+        assertNull(link.copy(previewText = link.text, previewMetadata = null).keyboardExcerpt())
+    }
+
+    @Test
     fun keyboardSelection_tracksIdentityAndUsesVisibleOrder() {
         val first = sampleTwitterEntry("1", 1L)
         val second = sampleTwitterEntry("2", 2L)

@@ -8,15 +8,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -28,13 +24,11 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.launch
 import org.futo.inputmethod.latin.R
 import org.futo.inputmethod.latin.uix.Action
-import org.futo.inputmethod.latin.uix.ActionTextEditController
 import org.futo.inputmethod.latin.uix.CloseResult
 import org.futo.inputmethod.latin.uix.ActionWindow
 import org.futo.inputmethod.latin.uix.PersistentStateInitialization
 import org.futo.inputmethod.latin.uix.SettingsExporter
 import org.futo.inputmethod.latin.uix.SettingsKey
-import org.futo.inputmethod.latin.uix.actions.PasteAction
 import org.futo.inputmethod.latin.uix.settings.SettingToggleDataStore
 import org.futo.inputmethod.latin.uix.settings.SettingToggleRaw
 import org.futo.inputmethod.latin.uix.settings.UserSetting
@@ -180,15 +174,15 @@ val ClipboardHistoryAction = Action(
     persistentState = { manager ->
         ClipboardHistoryManager.getInstance(manager.getContext())
     },
-    altPressImpl = PasteAction.simplePressImpl,
+    altPressImpl = { manager, persistent ->
+        if(!manager.isDeviceLocked()) (persistent as ClipboardHistoryManager).toggleFreshSession()
+    },
+    altPressLabel = R.string.clipboard_toggle_fresh_session,
     persistentStateInitialization = PersistentStateInitialization.OnKeyboardLoad,
     windowImpl = { manager, persistent ->
         val unlocked = !manager.isDeviceLocked()
         val clipboardHistoryManager = persistent as ClipboardHistoryManager
-        val clipboardSearchActive = mutableStateOf(false)
-        val clipboardSearchText = mutableStateOf("")
-        val clipboardSearchEditor = ActionTextEditController()
-        val selection = ClipboardKeyboardSelection()
+        val session = ClipboardKeyboardSession(manager, clipboardHistoryManager)
 
         manager.getLifecycleScope().launch {
             clipboardHistoryManager.reconcileClipboardStorage()
@@ -196,8 +190,11 @@ val ClipboardHistoryAction = Action(
 
         object : ActionWindow() {
             override fun close(): CloseResult {
-                if(!selection.active) return CloseResult.Default
-                selection.clear()
+                when {
+                    session.selection.active -> session.selection.clear()
+                    session.searching -> session.closeSearch()
+                    else -> return CloseResult.Default
+                }
                 return CloseResult.PreventClosing
             }
 
@@ -208,6 +205,7 @@ val ClipboardHistoryAction = Action(
 
             @Composable
             override fun WindowToolbarControls(rowScope: RowScope) {
+                if(session.selection.active || session.searching) return
                 with(rowScope) {
                     ClipboardHistoryActionToolbarControls(
                         unlocked = unlocked,
@@ -218,31 +216,12 @@ val ClipboardHistoryAction = Action(
 
             @Composable
             override fun WindowTitleBar(rowScope: RowScope) {
-                if(!clipboardSearchActive.value) {
-                    super.WindowTitleBar(rowScope)
-                }
-                with(rowScope) {
-                    ClipboardHistoryActionTitleBar(
-                        clipboardHistoryManager = clipboardHistoryManager,
-                        unlocked = unlocked,
-                        searchActive = clipboardSearchActive,
-                        searchText = clipboardSearchText,
-                        searchEditor = clipboardSearchEditor
-                    )
-                }
+                with(rowScope) { ClipboardHistoryActionTitleBar(session, unlocked) }
             }
 
             @Composable
             override fun WindowContents(keyboardShown: Boolean) {
-                ClipboardHistoryActionWindowContents(
-                    manager = manager,
-                    clipboardHistoryManager = clipboardHistoryManager,
-                    unlocked = unlocked,
-                    searchText = clipboardSearchText.value,
-                    searchActive = clipboardSearchActive.value,
-                    searchEditor = clipboardSearchEditor,
-                    selection = selection
-                )
+                ClipboardHistoryActionWindowContents(session, unlocked, keyboardShown)
             }
         }
     },

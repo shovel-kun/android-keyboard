@@ -55,6 +55,7 @@ import org.futo.inputmethod.latin.uix.settings.ScreenTitle
 import org.futo.inputmethod.latin.uix.settings.WarningTip
 import org.futo.inputmethod.latin.uix.settings.useDataStoreValue
 import org.futo.inputmethod.latin.uix.theme.Typography
+import org.futo.inputmethod.latin.uix.toolbarIcon
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyGridState
 
@@ -92,7 +93,7 @@ fun ActionItem(action: Action, modifier: Modifier = Modifier, dragIcon: Boolean 
                 ) {
                     Spacer(modifier = Modifier.weight(1.0f))
                     Icon(
-                        painterResource(id = action.icon),
+                        painterResource(id = action.toolbarIcon()),
                         contentDescription = null,
                         modifier = Modifier.align(
                             CenterHorizontally

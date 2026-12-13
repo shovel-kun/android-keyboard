@@ -106,7 +106,9 @@ data class ClipboardEntry(
     val previewFetchStatus: ClipboardPreviewFetchStatus = ClipboardPreviewFetchStatus.NeverAttempted,
     val previewFetchLastAttemptAt: Long? = null,
     val previewFetchFailureDetail: String? = null,
-    val deletedArchiveKeys: Set<String> = emptySet()
+    val deletedArchiveKeys: Set<String> = emptySet(),
+    // Pasting or pinning an older clip can change its timestamp without making it a new copy.
+    val sessionCopy: ClipboardSessionCopy? = null
 )
 
 const val ClipboardFileName = "clipboard.json"
