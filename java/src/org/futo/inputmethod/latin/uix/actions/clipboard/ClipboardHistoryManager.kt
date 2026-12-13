@@ -623,6 +623,14 @@ class ClipboardHistoryManager private constructor(
         }
     }
 
+    private var listeningForClipboardChanges = false
+
+    private fun listenForClipboardChanges() {
+        if(listeningForClipboardChanges) return
+        clipboardManager.addPrimaryClipChangedListener(primaryClipChangedListener)
+        listeningForClipboardChanges = true
+    }
+
     init {
         coroutineScope.launch {
             snapshotFlow { clipboardSearchSource(linkArchives.values.toList(), clipboardHistory.toList()) }
@@ -633,9 +641,8 @@ class ClipboardHistoryManager private constructor(
         coroutineScope.launch {
             loadClipboard()
 
-            withContext(Dispatchers.Main) {
-                clipboardManager.addPrimaryClipChangedListener(primaryClipChangedListener)
-            }
+            // Link cleaning is independent of whether history could be loaded.
+            listenForClipboardChanges()
 
             onClipboardImportedFlow.collectLatest {
                 coroutineScope.ensureActive()
@@ -1984,6 +1991,8 @@ class ClipboardHistoryManager private constructor(
         archiveTombstonesByKey.clear()
         archiveTombstonesByKey.putAll(tombstones.associateBy { it.key })
         applyArchiveFileNames(archiveFileNames)
+        // Reconciliation can take seconds on a large archive. Listen before publishing readiness.
+        listenForClipboardChanges()
         clipboardLoaded = true
         clipboardIOFailureReason = ""
         clipboardIOFailure.value = false

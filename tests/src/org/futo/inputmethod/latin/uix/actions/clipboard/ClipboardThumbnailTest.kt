@@ -4,16 +4,50 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class ClipboardThumbnailTest {
+    @Test
+    fun coldCardsShareSampledImagesAndRefreshReplacedFiles() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val file = File.createTempFile("archive-card-", ".jpg", context.cacheDir)
+        fun writeImage(width: Int, height: Int) {
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            try {
+                file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+            } finally {
+                bitmap.recycle()
+            }
+        }
+        try {
+            writeImage(2048, 1024)
+            val cards = List(4) {
+                async { checkNotNull(loadClipboardBitmap(file) { error("Unexpected recovery") }) }
+            }.awaitAll()
+            val card = cards.first()
+            cards.forEach { assertSame(card, it) }
+            assertEquals(512, card.width)
+            assertEquals(256, card.height)
+
+            writeImage(160, 320)
+            val replaced = checkNotNull(loadClipboardBitmap(file) { error("Unexpected recovery") })
+            assertEquals(160, replaced.width)
+            assertEquals(320, replaced.height)
+        } finally {
+            file.delete()
+        }
+    }
+
     @Test
     fun videoPreviewUsesProviderThumbnailWhenLocalExtractionFails() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

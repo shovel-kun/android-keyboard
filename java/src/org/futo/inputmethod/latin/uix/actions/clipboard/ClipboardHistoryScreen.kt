@@ -85,6 +85,7 @@ import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.futo.inputmethod.latin.R
@@ -207,6 +208,7 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
     }
     val archiveColorFileKeys by remember {
         derivedStateOf {
+            if(archiveColorFilter == ClipboardArchiveColorFilter.All) return@derivedStateOf emptyList()
             archiveUiSnapshot.previewFilesByArchiveKey
                 .toSortedMap()
                 .flatMap { (archiveKey, files) ->
@@ -294,14 +296,6 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
     }
     val visibleArchives by remember {
         derivedStateOf { filteredArchives.filter { searchIndex.matches(it, currentQuery) } }
-    }
-    val archivePreviewFilesByKey by remember {
-        derivedStateOf {
-            val visibleArchiveKeys = visibleArchives.mapTo(mutableSetOf()) { it.key }
-            archiveUiSnapshot.previewFilesByArchiveKey.filterKeys { key ->
-                key in visibleArchiveKeys
-            }
-        }
     }
     val hasImagesForOcr by remember {
         derivedStateOf { allArchives.any { it.mediaNeedingOcr().isNotEmpty() } }
@@ -672,7 +666,7 @@ fun ClipboardHistoryScreen(navController: NavHostController = rememberNavControl
                         modifier = Modifier.weight(1f),
                         gridState = archivesGridState,
                         visibleArchives = visibleArchives,
-                        previewFilesByKey = archivePreviewFilesByKey,
+                        previewFilesByKey = archiveUiSnapshot.previewFilesByArchiveKey,
                         colorAnalysisInProgress = archiveColorAnalysisInProgress,
                         archiveBackfillInProgress = archiveBackfillInProgress,
                         archiveBackfillRemainingCount = archiveBackfillRemainingCount,
@@ -1268,6 +1262,23 @@ internal fun ClipboardArchivesContent(
             )
         }
         return
+    }
+
+    LaunchedEffect(gridState, visibleArchives, previewFilesByKey) {
+        snapshotFlow {
+            // Don't compete with visible cards for decode time during a fling.
+            if(gridState.isScrollInProgress) return@snapshotFlow null
+            val items = gridState.layoutInfo.visibleItemsInfo
+            if(gridState.lastScrolledBackward) items.firstOrNull()?.let { it.index - 1 downTo it.index - 4 }
+            else items.lastOrNull()?.let { it.index + 1..it.index + 4 }
+        }.collectLatest { ahead ->
+            if(ahead == null) return@collectLatest
+            for(index in ahead) {
+                val archive = visibleArchives.getOrNull(index) ?: break
+                val files = previewFilesByKey[archive.key] ?: continue
+                for(file in files.take(4)) prefetchClipboardBitmap(file)
+            }
+        }
     }
 
     LazyVerticalStaggeredGrid(

@@ -45,13 +45,46 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import java.io.File
+import java.util.concurrent.LinkedBlockingDeque
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.futo.inputmethod.latin.R
 import org.futo.inputmethod.latin.uix.actions.fonttyper.SuperheroRenderer
 import org.futo.inputmethod.latin.uix.theme.Typography
 
 private const val ClipboardCardMaxBitmapEdge = 768
+
+// During a fling, newly visible cards have more screen time left than those about
+// to scroll away. Decode those first and let Compose cancel the outgoing cards.
+private val cardDecoder = ThreadPoolExecutor(
+    3, 3, 30, TimeUnit.SECONDS,
+    object : LinkedBlockingDeque<Runnable>() {
+        override fun offer(task: Runnable) = offerFirst(task)
+    }
+) { task -> Thread(task, "Clipboard card decoder") }.apply {
+    allowCoreThreadTimeOut(true)
+}.asCoroutineDispatcher()
+
+// A card can enter the viewport while its read-ahead is still decoding.
+private val cardDecodeLocks = object : LruCache<File, Mutex>(64) {
+    override fun create(key: File) = Mutex()
+}
+
+private suspend fun decodeCard(file: File): ImageBitmap? = withContext(cardDecoder) {
+    checkNotNull(cardDecodeLocks[file]).withLock { decodeClipboardBitmap(file) }
+}
+
+internal suspend fun prefetchClipboardBitmap(file: File) {
+    // Speculative reads must never generate video frames or trigger provider recovery.
+    if(file.isClipboardImageFile() && !file.isClipboardGifFile() && cachedClipboardBitmap(file, true) == null) {
+        decodeCard(file)
+    }
+}
 
 private object ClipboardThumbCache {
     private const val MaxCacheBytes = 16 * 1024 * 1024
@@ -140,6 +173,7 @@ private fun decodeClipboardBitmapSource(
         options.inJustDecodeBounds = false
     }
     BitmapFactory.decodeFile(source.file.absolutePath, options)?.let {
+        if(preferThumbnail) it.prepareToDraw()
         return it.asImageBitmap()
     }
 
@@ -169,7 +203,8 @@ internal suspend fun loadClipboardBitmap(
     preferThumbnail: Boolean = true,
     recoverThumbnail: suspend (File) -> Unit
 ): ImageBitmap? {
-    decodeClipboardBitmap(imageFile, preferThumbnail)?.let { return it }
+    val bitmap = if(preferThumbnail) decodeCard(imageFile) else decodeClipboardBitmap(imageFile, false)
+    if(bitmap != null) return bitmap
     if(!imageFile.isClipboardVideoFile() && !imageFile.isClipboardGifFile()) return null
     recoverThumbnail(imageFile)
     if(!ClipboardUtil.thumbnailFor(imageFile).isFile) return null
