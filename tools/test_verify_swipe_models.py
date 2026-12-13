@@ -1,5 +1,6 @@
 import importlib.util
 from pathlib import Path
+import re
 import tempfile
 import unittest
 import zipfile
@@ -13,6 +14,11 @@ class SwipeModelsTest(unittest.TestCase):
         assert spec is not None and spec.loader is not None
         self.validator = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.validator)
+
+    def test_models_match_swipe_decoder_assets(self):
+        decoder = SCRIPT.parent.parent / 'java/src/org/futo/inputmethod/latin/SwipeDecoderDictionary.kt'
+        models = re.findall(r'"futo-swipe/([^"]+\.pte)"', decoder.read_text(encoding='utf-8'))
+        self.assertCountEqual(self.validator.MODELS, models)
 
     def test_rejects_lfs_pointer(self):
         with tempfile.TemporaryDirectory() as root:

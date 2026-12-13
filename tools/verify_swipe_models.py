@@ -8,7 +8,7 @@ import zipfile
 
 MODELS = (
     'honorable_sturgeon/model_fp32.pte',
-    'hungry_jellyfish/context_lm.pte',
+    'chosen_planarian/context_lm.pte',
     'magic_macaw/model_fp32.pte',
 )
 LFS_HEADER = b'version https://git-lfs.github.com/spec/v1'
