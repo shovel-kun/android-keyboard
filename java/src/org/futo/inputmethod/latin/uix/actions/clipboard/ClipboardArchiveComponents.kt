@@ -3,6 +3,7 @@ package org.futo.inputmethod.latin.uix.actions.clipboard
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -650,7 +651,7 @@ internal fun ClipboardArchiveCard(
                         contentAlignment = Alignment.Center
                     ) {
                         if(state == ClipboardBitmapLoadState.Unavailable) {
-                            Text(stringResource(R.string.clipboard_history_archive_unavailable), style = MaterialTheme.typography.labelSmall)
+                            ArchivePreviewPlaceholder(file, R.string.clipboard_history_archive_unavailable)
                         }
                     }
                 }
@@ -672,7 +673,7 @@ internal fun ClipboardArchiveCard(
                         } else if(index == statusTile) {
                             ArchiveMediaStatus(archive, status, progress, compact, onRetry)
                         } else if(state == ClipboardBitmapLoadState.Unavailable && (index != 3 || archive.media.size <= 4)) {
-                            Text(stringResource(archiveCardMediaPlaceholderLabelRes(status)), style = MaterialTheme.typography.labelSmall)
+                            ArchivePreviewPlaceholder(tile.file, archiveCardMediaPlaceholderLabelRes(status))
                         }
                     }
                 }
@@ -700,6 +701,16 @@ internal fun ClipboardArchiveCard(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ArchivePreviewPlaceholder(file: File?, @StringRes label: Int) {
+    // A saved video can still play even when neither decoder can produce a poster.
+    if(file?.isClipboardVideoFile() == true) {
+        ArchiveVideoBadge(Modifier)
+    } else {
+        Text(stringResource(label), style = MaterialTheme.typography.labelSmall)
     }
 }
 

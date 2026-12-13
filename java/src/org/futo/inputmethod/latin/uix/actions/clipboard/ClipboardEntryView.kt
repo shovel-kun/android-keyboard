@@ -201,25 +201,28 @@ private fun generatedClipboardThumbnailFallback(originalFile: File, failedSource
     }
 
 internal suspend fun loadClipboardBitmap(
+    context: Context,
     imageFile: File,
     preferThumbnail: Boolean = true,
-    recoverThumbnail: suspend (File) -> Unit
+    recoverThumbnail: suspend (File) -> Unit = {
+        withContext(Dispatchers.Main) { ClipboardHistoryManager.getInstance(context) }
+            .recoverMediaThumbnail(it)
+    }
 ): ImageBitmap? {
     val bitmap = if(preferThumbnail) decodeCard(imageFile) else decodeClipboardBitmap(imageFile, false)
     if(bitmap != null) return bitmap
-    if(!imageFile.isClipboardVideoFile() && !imageFile.isClipboardGifFile()) return null
-    recoverThumbnail(imageFile)
-    if(!ClipboardUtil.thumbnailFor(imageFile).isFile) return null
-    return decodeClipboardBitmap(imageFile, preferThumbnail)
-}
+    val video = imageFile.isClipboardVideoFile()
+    if(!video && !imageFile.isClipboardGifFile()) return null
 
-private suspend fun loadClipboardBitmap(
-    context: Context,
-    imageFile: File,
-    preferThumbnail: Boolean
-): ImageBitmap? = loadClipboardBitmap(imageFile, preferThumbnail) {
-    withContext(Dispatchers.Main) { ClipboardHistoryManager.getInstance(context) }
-        .recoverMediaThumbnail(it)
+    // The grid and keyboard may request the same missing poster concurrently.
+    return checkNotNull(cardDecodeLocks[imageFile]).withLock {
+        val thumbnail = ClipboardUtil.thumbnailFor(imageFile)
+        if(!thumbnail.isFile && video && imageFile.isFile) {
+            ClipboardUtil.recoverVideoThumbnail(context, imageFile)
+        }
+        if(!thumbnail.isFile) recoverThumbnail(imageFile)
+        if(thumbnail.isFile) decodeClipboardBitmap(imageFile, preferThumbnail) else null
+    }
 }
 
 private fun cachedClipboardBitmap(

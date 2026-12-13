@@ -1,20 +1,31 @@
 package org.futo.inputmethod.latin.uix.actions.clipboard
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.ImageDecoder
 import android.graphics.LinearGradient
-import android.media.MediaMetadataRetriever
 import android.graphics.Paint
 import android.graphics.Shader
+import android.media.MediaMetadataRetriever
 import android.os.Build
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.concurrent.futures.await
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
+import androidx.core.net.toUri
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.inspector.FrameExtractor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.FileOutputStream
-import androidx.core.graphics.scale
-import androidx.core.graphics.createBitmap
+import java.io.IOException
 import kotlin.math.max
 import kotlin.math.min
 
@@ -139,37 +150,65 @@ object ClipboardUtil {
     }
 
     private fun generateVideoThumbnail(mediaFile: File, thumbFile: File): File? {
-        var bitmap: Bitmap? = null
-        val retriever = MediaMetadataRetriever()
-        try {
-            retriever.setDataSource(mediaFile.absolutePath)
-            bitmap = retriever.getFrameAtTime(-1) ?: retriever.frameAtTime ?: return null
-
-            val maxSide = ClipboardThumbnailMaxSidePx
-            val finalBmp = if (bitmap.width > maxSide || bitmap.height > maxSide) {
-                val scale = maxSide.toFloat() / max(bitmap.width, bitmap.height)
-                bitmap.scale(
-                    (bitmap.width * scale).toInt().coerceAtLeast(1),
-                    (bitmap.height * scale).toInt().coerceAtLeast(1)
-                )
-            } else {
-                bitmap
+        val frame = try {
+            MediaMetadataRetriever().use { retriever ->
+                retriever.setDataSource(mediaFile.absolutePath)
+                retriever.frameAtTime ?: retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
             }
+        } catch (_: RuntimeException) {
+            null
+        } catch (_: IOException) {
+            null
+        } ?: return null
 
-            FileOutputStream(thumbFile).use { out ->
-                finalBmp.compress(Bitmap.CompressFormat.JPEG, ClipboardThumbnailJpegQuality, out)
-            }
-
-            return thumbFile
-        } catch (e: Exception) {
-            thumbFile.delete()
-            return null
+        return try {
+            writeVideoThumbnail(frame, thumbFile)
         } finally {
-            runCatching { retriever.release() }
-            bitmap?.recycle()
+            frame.recycle()
         }
     }
 
+    // The gallery can play containers the platform retriever cannot parse. Only
+    // start Media3 on a cache miss after the cheaper platform path has failed.
+    @androidx.annotation.OptIn(UnstableApi::class)
+    internal suspend fun recoverVideoThumbnail(context: Context, video: File): File? {
+        val frame = withContext(Dispatchers.Main.immediate) {
+            val item = MediaItem.fromUri(video.toUri())
+            FrameExtractor.Builder(context.applicationContext, item).build().use { extractor ->
+                try {
+                    withTimeoutOrNull(5_000L) { extractor.thumbnail.await().bitmap }
+                } catch (_: PlaybackException) {
+                    null
+                }
+            }
+        } ?: return null
+
+        return writeVideoThumbnail(frame, thumbnailFor(video))
+    }
+
+    private fun writeVideoThumbnail(frame: Bitmap, thumbFile: File): File? {
+        val maxSide = max(frame.width, frame.height)
+        val scaled = if (maxSide > ClipboardThumbnailMaxSidePx) {
+            val scale = ClipboardThumbnailMaxSidePx.toFloat() / maxSide
+            frame.scale(
+                (frame.width * scale).toInt().coerceAtLeast(1),
+                (frame.height * scale).toInt().coerceAtLeast(1)
+            )
+        } else frame
+
+        try {
+            val saved = thumbFile.outputStream().use {
+                scaled.compress(Bitmap.CompressFormat.JPEG, ClipboardThumbnailJpegQuality, it)
+            }
+            if (saved) return thumbFile
+        } catch (_: IOException) {
+            // Leave no partial JPEG blocking provider recovery.
+        } finally {
+            if (scaled !== frame) scaled.recycle()
+        }
+        thumbFile.delete()
+        return null
+    }
 
     fun generateCheckerboardBitmap(
         width: Int = 256,

@@ -7,6 +7,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -32,7 +33,7 @@ class ClipboardThumbnailTest {
         try {
             writeImage(2048, 1024)
             val cards = List(4) {
-                async { checkNotNull(loadClipboardBitmap(file) { error("Unexpected recovery") }) }
+                async { checkNotNull(loadClipboardBitmap(context, file) { error("Unexpected recovery") }) }
             }.awaitAll()
             val card = cards.first()
             cards.forEach { assertSame(card, it) }
@@ -40,7 +41,7 @@ class ClipboardThumbnailTest {
             assertEquals(256, card.height)
 
             writeImage(160, 320)
-            val replaced = checkNotNull(loadClipboardBitmap(file) { error("Unexpected recovery") })
+            val replaced = checkNotNull(loadClipboardBitmap(context, file) { error("Unexpected recovery") })
             assertEquals(160, replaced.width)
             assertEquals(320, replaced.height)
         } finally {
@@ -56,7 +57,7 @@ class ClipboardThumbnailTest {
         try {
             val video = File(directory, "unsupported.mp4").apply { writeText("unsupported container") }
             var recoveries = 0
-            val loaded = loadClipboardBitmap(video) { file ->
+            val loaded = loadClipboardBitmap(context, video) { file ->
                 recoveries++
                 val bitmap = Bitmap.createBitmap(32, 24, Bitmap.Config.ARGB_8888)
                 try {
@@ -69,13 +70,44 @@ class ClipboardThumbnailTest {
             }
             assertNotNull(loaded)
             assertEquals(1, recoveries)
-            assertNotNull(loadClipboardBitmap(video) { recoveries++ })
+            assertNotNull(loadClipboardBitmap(context, video) { recoveries++ })
             assertEquals("A cached preview must not fetch again", 1, recoveries)
 
             val unavailable = File(directory, "unavailable.mp4").apply { writeText("unsupported container") }
-            assertNull(loadClipboardBitmap(unavailable) { })
+            assertNull(loadClipboardBitmap(context, unavailable) { })
         } finally {
             directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun playableVideoGetsLocalPosterWhenPlatformCannotReadContainer() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val resources = instrumentation.context.resources
+        // Same H.264 clip remuxed as FLV, saved with the provider's advertised MP4 extension.
+        val resource = resources.getIdentifier("clipboard_thumbnail_flv", "raw", instrumentation.context.packageName)
+        val video = File.createTempFile("archive-video-", ".mp4", context.cacheDir)
+        val poster = ClipboardUtil.thumbnailFor(video)
+        try {
+            resources.openRawResource(resource).use { input -> video.outputStream().use { input.copyTo(it) } }
+            val original = video.readBytes()
+            val cards = List(2) {
+                async {
+                    checkNotNull(loadClipboardBitmap(context, video) { error("Unexpected provider request") })
+                }
+            }.awaitAll()
+            cards.forEach {
+                assertEquals(32, it.width)
+                assertEquals(24, it.height)
+            }
+            val saved = checkNotNull(BitmapFactory.decodeFile(poster.path))
+            assertEquals(32, saved.width)
+            saved.recycle()
+            assertArrayEquals(original, video.readBytes())
+        } finally {
+            poster.delete()
+            video.delete()
         }
     }
 
@@ -97,7 +129,7 @@ class ClipboardThumbnailTest {
                 val thumbnail = ClipboardUtil.thumbnailFor(video)
                 contents?.let { thumbnail.writeBytes(it) }
 
-                assertNotNull("Preview for thumbnail bytes=${contents?.size}", loadClipboardBitmap(video) {
+                assertNotNull("Preview for thumbnail bytes=${contents?.size}", loadClipboardBitmap(context, video) {
                     throw AssertionError("Locally decodable video must not need a provider thumbnail")
                 })
                 val bitmap = BitmapFactory.decodeFile(thumbnail.absolutePath)
