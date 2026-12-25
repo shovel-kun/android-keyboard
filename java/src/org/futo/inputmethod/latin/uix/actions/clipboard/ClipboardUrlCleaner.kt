@@ -20,6 +20,8 @@ private val clipboardUrlPattern = Regex("https?://[^\\s<>\"'`]+", RegexOption.IG
 private val htmlAmpersand = Regex("&(?:amp|#0*38|#x0*26);", RegexOption.IGNORE_CASE)
 private val twitterStatusPath = Regex("/[^/]+/status/[0-9]+/?")
 private val redditTrackingParameters = setOf("share_id", "share", "ref_source", "rdt")
+// Copied links carry s (share source) plus a per-copy token: t, or a since October 2026.
+private val twitterTrackingParameters = setOf("s", "t", "a", "share")
 private val closingBrackets = mapOf(')' to '(', ']' to '[', '}' to '{')
 
 internal data class ClipboardUrlReplacement(val range: IntRange, val text: String)
@@ -86,7 +88,7 @@ internal fun cleanClipboardUrl(url: String): String {
         host.isDomain("reddit.com") -> redditTrackingParameters
         // Mirror frontends serve the same status pages as twitter.com/x.com.
         host in SupportedTwitterHosts &&
-            twitterStatusPath.matches(uri.path.orEmpty()) -> setOf("s", "t")
+            twitterStatusPath.matches(uri.path.orEmpty()) -> twitterTrackingParameters
         else -> emptySet()
     }
     val kept = parameters.filterIndexed { index, _ ->
