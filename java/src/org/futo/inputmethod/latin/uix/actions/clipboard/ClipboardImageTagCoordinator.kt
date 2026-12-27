@@ -19,7 +19,8 @@ internal data class ClipboardImageTagRequest(
 )
 
 internal data class ClipboardImageTaggingState(
-    val remainingCount: Int = 0
+    val remainingCount: Int = 0,
+    val model: ClipboardImageTagModelState = ClipboardImageTagModelState.Ready
 )
 
 internal class ClipboardImageTagCoordinator(
@@ -27,11 +28,16 @@ internal class ClipboardImageTagCoordinator(
     private val taggerFactory: () -> ClipboardImageTagger,
     private val onResult: (ClipboardImageTagRequest, ClipboardImageTaggingResult) -> Unit,
     private val workerDispatcher: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1),
-    private val now: () -> Long = System::currentTimeMillis
+    private val now: () -> Long = System::currentTimeMillis,
+    /** Returns Ready once the model is usable; any other state keeps the requests queued until [resume]. */
+    private val prepareModel: suspend (
+        report: (ClipboardImageTagModelState) -> Unit
+    ) -> ClipboardImageTagModelState = { ClipboardImageTagModelState.Ready }
 ) {
     private val pending = linkedSetOf<ClipboardImageTagRequest>()
     private var activeRequest: ClipboardImageTagRequest? = null
     private var drainJob: Job? = null
+    private var modelState: ClipboardImageTagModelState = ClipboardImageTagModelState.Ready
 
     val state = mutableStateOf(ClipboardImageTaggingState())
 
@@ -45,7 +51,11 @@ internal class ClipboardImageTagCoordinator(
             .fold(false) { changed, request -> pending.add(request) || changed }
         if(!changed) return
         publishState()
-        if(drainJob?.isActive != true) {
+        resume()
+    }
+
+    fun resume() {
+        if(pending.isNotEmpty() && drainJob?.isActive != true) {
             drainJob = scope.launch { drain() }
         }
     }
@@ -55,10 +65,14 @@ internal class ClipboardImageTagCoordinator(
         drainJob?.cancelAndJoin()
         activeRequest = null
         drainJob = null
+        modelState = ClipboardImageTagModelState.Ready
         publishState()
     }
 
     private suspend fun drain() {
+        publishModel(prepareModel(::publishModel))
+        if(modelState != ClipboardImageTagModelState.Ready) return
+
         val tagger = try {
             withContext(workerDispatcher) { taggerFactory() }
         } catch(e: CancellationException) {
@@ -118,9 +132,15 @@ internal class ClipboardImageTagCoordinator(
         publishState()
     }
 
+    private fun publishModel(model: ClipboardImageTagModelState) {
+        modelState = model
+        publishState()
+    }
+
     private fun publishState() {
         state.value = ClipboardImageTaggingState(
-            remainingCount = pending.size + if(activeRequest == null) 0 else 1
+            remainingCount = pending.size + if(activeRequest == null) 0 else 1,
+            model = modelState
         )
     }
 }

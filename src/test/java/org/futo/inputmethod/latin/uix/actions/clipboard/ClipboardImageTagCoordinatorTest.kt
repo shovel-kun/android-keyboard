@@ -106,4 +106,42 @@ class ClipboardImageTagCoordinatorTest {
             directory.deleteRecursively()
         }
     }
+
+    @Test
+    fun keepsRequestsQueuedUntilTheModelIsReady() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val file = File.createTempFile("image", ".jpg")
+        try {
+            var model: ClipboardImageTagModelState = ClipboardImageTagModelState.WaitingForWifi
+            var factoryCalls = 0
+            val results = mutableListOf<ClipboardImageTaggingResult>()
+            val coordinator = ClipboardImageTagCoordinator(
+                scope = scope,
+                taggerFactory = {
+                    factoryCalls++
+                    object : ClipboardImageTagger {
+                        override fun tag(file: File, attemptedAtEpochMs: Long) =
+                            ClipboardImageTaggingResult(ClipboardImageTagModelRevision, attemptedAtEpochMs)
+                        override fun close() = Unit
+                    }
+                },
+                onResult = { _, result -> results += result },
+                workerDispatcher = Dispatchers.Unconfined,
+                prepareModel = { model }
+            )
+
+            coordinator.enqueue(ClipboardImageTagRequest("archive", 0, file))
+            assertEquals(ClipboardImageTaggingState(1, ClipboardImageTagModelState.WaitingForWifi), coordinator.state.value)
+            assertEquals(0, factoryCalls)
+            assertTrue(results.isEmpty())
+
+            model = ClipboardImageTagModelState.Ready
+            coordinator.resume()
+            assertEquals(1, results.size)
+            assertEquals(ClipboardImageTaggingState(), coordinator.state.value)
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
 }

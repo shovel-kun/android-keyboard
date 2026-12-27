@@ -4,8 +4,12 @@ import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
+import android.util.Log
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -24,6 +28,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -35,12 +40,14 @@ import org.futo.inputmethod.latin.uix.actions.BugViewerState
 import org.futo.inputmethod.latin.uix.actions.throwIfDebug
 import org.futo.inputmethod.latin.uix.getSetting
 import org.futo.inputmethod.latin.uix.getSettingBlocking
+import org.futo.inputmethod.latin.uix.getSettingFlow
 import org.futo.inputmethod.latin.uix.getUnlockedSetting
 import org.futo.inputmethod.latin.uix.isDirectBootUnlocked
 import org.futo.inputmethod.latin.uix.setSetting
 import android.webkit.MimeTypeMap
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.security.MessageDigest
 import kotlin.coroutines.coroutineContext
 
@@ -485,12 +492,16 @@ class ClipboardHistoryManager private constructor(
         onResult = ::applyOcrResult
     )
     internal val ocrRequests get() = ocrCoordinator.requests
+    private val imageTagModel = ClipboardImageTagModel(File(context.noBackupFilesDir, "image-tagger"))
     private val imageTagCoordinator = ClipboardImageTagCoordinator(
         scope = coroutineScope,
-        taggerFactory = { OnnxClipboardImageTagger(context) },
+        taggerFactory = { OnnxClipboardImageTagger(context, imageTagModel.file) },
         onResult = ::applyImageTaggingResult,
-        workerDispatcher = imageInferenceDispatcher
+        workerDispatcher = imageInferenceDispatcher,
+        prepareModel = ::prepareImageTagModel
     )
+    private var imageTagModelAllowedOnMobileData = false
+    private var wifiCallback: ConnectivityManager.NetworkCallback? = null
 
     // Serializes clipboard loads so the initial load and an unlock-triggered load
     // cannot interleave their clear/repopulate of the in-memory lists.
@@ -596,6 +607,7 @@ class ClipboardHistoryManager private constructor(
         // hasn't happened yet (e.g. the manager was built while still device-locked).
         if(clipboardLoaded) return
         loadClipboard()
+        resumeWaitingImageTags()
     }
 
     private var clipboardChangeJob: Job? = null
@@ -663,7 +675,22 @@ class ClipboardHistoryManager private constructor(
                 }
         }
         coroutineScope.launch {
+            combine(
+                context.getSettingFlow(ClipboardImageTaggingEnabled),
+                context.getSettingFlow(ClipboardOfflineMode),
+                context.getSettingFlow(ClipboardLimitDownloadsOnMobileData)
+            ) { enabled, _, _ -> enabled }.collect { enabled ->
+                if(enabled) {
+                    imageTagCoordinator.resume()
+                } else if(imageTagCoordinator.state.value.model != ClipboardImageTagModelState.Ready) {
+                    imageTagCoordinator.cancelAll()
+                    context.setSetting(ClipboardImagesWaitingForTagModel, emptySet())
+                }
+            }
+        }
+        coroutineScope.launch {
             loadClipboard()
+            resumeWaitingImageTags()
 
             // Link cleaning is independent of whether history could be loaded.
             listenForClipboardChanges()
@@ -697,6 +724,7 @@ class ClipboardHistoryManager private constructor(
             withContext(NonCancellable + Dispatchers.Main) {
                 backupImportInProgress = false
                 loadClipboard()
+                resumeWaitingImageTags()
             }
         }
     }
@@ -1389,8 +1417,92 @@ class ClipboardHistoryManager private constructor(
             val requests = withContext(Dispatchers.IO) {
                 imageTagEligibleRequests(archives)
             }
+            enqueueImageTags(requests)
+        }
+    }
+
+    /** Fetches the tagging model now, on mobile data too. */
+    internal fun downloadImageTagModel() {
+        imageTagModelAllowedOnMobileData = true
+        imageTagCoordinator.resume()
+    }
+
+    private fun enqueueImageTags(requests: Collection<ClipboardImageTagRequest>) {
+        if(requests.isEmpty()) return
+        coroutineScope.launch {
+            if(!imageTagModel.isInstalled) {
+                val waiting = context.getSetting(ClipboardImagesWaitingForTagModel)
+                context.setSetting(ClipboardImagesWaitingForTagModel, waiting + requests.map { it.waitingKey() })
+            }
             imageTagCoordinator.enqueue(requests)
         }
+    }
+
+    private fun ClipboardImageTagRequest.waitingKey() = "$sourceIndex:$archiveKey"
+
+    private suspend fun resumeWaitingImageTags() {
+        if(!clipboardLoaded) return
+        val waiting = context.getSetting(ClipboardImagesWaitingForTagModel)
+        if(waiting.isEmpty()) return
+        val archives = linkArchives.toMap()
+        val requests = withContext(Dispatchers.IO) {
+            waiting.mapNotNull { key ->
+                val archive = archives[key.substringAfter(':')] ?: return@mapNotNull null
+                val media = archive.media.firstOrNull { it.sourceIndex.toString() == key.substringBefore(':') }
+                media?.let { imageTagRequest(archive, it) }
+            }
+        }
+        context.setSetting(ClipboardImagesWaitingForTagModel, requests.map { it.waitingKey() }.toSet())
+        imageTagCoordinator.enqueue(requests)
+    }
+
+    private suspend fun prepareImageTagModel(
+        report: (ClipboardImageTagModelState) -> Unit
+    ): ClipboardImageTagModelState {
+        if(imageTagModel.isInstalled) return ClipboardImageTagModelState.Ready
+        val allowMobileData = imageTagModelAllowedOnMobileData
+        imageTagModelAllowedOnMobileData = false
+        imageTagModelBlock(allowMobileData)?.let { return it }
+        return try {
+            imageTagModel.download().collect {
+                report(ClipboardImageTagModelState.Downloading(it, imageTagModel.totalBytes))
+            }
+            ClipboardImageTagModelState.Ready
+        } catch(e: IOException) {
+            Log.w("ClipboardImageTagModel", "Model download failed", e)
+            imageTagModelBlock(allowMobileData) ?: ClipboardImageTagModelState.Failed
+        }
+    }
+
+    private fun imageTagModelBlock(allowMobileData: Boolean): ClipboardImageTagModelState? {
+        if(isOfflineModeEnabled()) return ClipboardImageTagModelState.Offline
+        val allowed = shouldAllowClipboardNetworkDownload(
+            limitMobileData = context.getSetting(ClipboardLimitDownloadsOnMobileData),
+            networkState = context.currentClipboardNetworkState(),
+            manualRetry = allowMobileData
+        )
+        if(allowed) return null
+        resumeImageTagsOnWifi()
+        return ClipboardImageTagModelState.WaitingForWifi
+    }
+
+    private fun resumeImageTagsOnWifi() {
+        if(wifiCallback != null) return
+        val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                coroutineScope.launch {
+                    if(wifiCallback == null ||
+                        context.currentClipboardNetworkState() != ClipboardNetworkState.Unmetered
+                    ) return@launch
+                    wifiCallback?.let(connectivity::unregisterNetworkCallback)
+                    wifiCallback = null
+                    imageTagCoordinator.resume()
+                }
+            }
+        }
+        wifiCallback = callback
+        connectivity.registerDefaultNetworkCallback(callback)
     }
 
     internal fun tagArchiveMedia(archiveKey: String, sourceIndex: Int) {
@@ -1398,7 +1510,7 @@ class ClipboardHistoryManager private constructor(
         val media = archive.media.firstOrNull { it.sourceIndex == sourceIndex } ?: return
         coroutineScope.launch {
             withContext(Dispatchers.IO) { imageTagRequest(archive, media) }
-                ?.let(imageTagCoordinator::enqueue)
+                ?.let { enqueueImageTags(listOf(it)) }
         }
     }
 
@@ -1452,6 +1564,13 @@ class ClipboardHistoryManager private constructor(
         request: ClipboardImageTagRequest,
         result: ClipboardImageTaggingResult
     ) {
+        val waiting = context.getSetting(ClipboardImagesWaitingForTagModel)
+        if(request.waitingKey() in waiting) {
+            coroutineScope.launch {
+                val remaining = context.getSetting(ClipboardImagesWaitingForTagModel) - request.waitingKey()
+                context.setSetting(ClipboardImagesWaitingForTagModel, remaining)
+            }
+        }
         val archive = linkArchives[request.archiveKey] ?: return
         val updated = reduceArchive(
             archive,
@@ -2761,7 +2880,7 @@ Swap: ${describeClipboardStorageFile("swap", clipboardFileSwap)}
                     archive.media
                         .firstOrNull { it.sourceUrl == event.sourceUrl }
                         ?.let { imageTagRequest(archive, it) }
-                        ?.let(imageTagCoordinator::enqueue)
+                        ?.let { enqueueImageTags(listOf(it)) }
                 }
                 queuePreviewSave(delayMillis = 350L, reconcileBeforeSave = false)
                 if(result is ClipboardPreviewMediaCacheResult.RateLimited) break

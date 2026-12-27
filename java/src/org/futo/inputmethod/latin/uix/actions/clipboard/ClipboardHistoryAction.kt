@@ -21,6 +21,7 @@ import androidx.core.content.ContextCompat
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import kotlinx.coroutines.launch
 import org.futo.inputmethod.latin.R
 import org.futo.inputmethod.latin.uix.Action
@@ -112,6 +113,12 @@ val ClipboardLimitDownloadsOnMobileData = SettingsKey(
 val ClipboardImageTaggingEnabled = SettingsKey(
     booleanPreferencesKey("clipboard_image_tagging_enabled"),
     true
+)
+
+/** Images that arrived before the tagging model was downloaded, so tagging resumes after a restart. */
+internal val ClipboardImagesWaitingForTagModel = SettingsKey(
+    stringSetPreferencesKey("clipboard_images_waiting_for_tag_model"),
+    emptySet()
 )
 
 val ClipboardPixivSessionId = SettingsKey(

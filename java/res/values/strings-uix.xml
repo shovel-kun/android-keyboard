@@ -122,7 +122,7 @@
     <string name="action_clipboard_manager_settings_link_previews">Fetch link previews</string>
     <string name="action_clipboard_manager_settings_link_previews_subtitle">When enabled, supported X, Reddit, Pixiv, FANBOX, Mastodon, and YouTube links may contact preview services</string>
     <string name="action_clipboard_manager_settings_image_tagging">AI image tagging</string>
-    <string name="action_clipboard_manager_settings_image_tagging_subtitle">Automatically add searchable tags to archived images on this device</string>
+    <string name="action_clipboard_manager_settings_image_tagging_subtitle">Automatically add searchable tags to archived images on this device. Downloads a 111 MB model once.</string>
     <string name="action_clipboard_manager_settings_x_link_paste_domain">X link paste domain</string>
     <string name="action_clipboard_manager_settings_x_link_paste_domain_subtitle">Domain used when pasting X links from clipboard history; leave empty to keep the original domain</string>
     <string name="action_clipboard_manager_settings_pixiv_link_paste_domain">Pixiv link paste domain</string>
@@ -309,6 +309,12 @@
     <string name="clipboard_history_archive_backfill_remaining">%1$d remaining</string>
     <string name="clipboard_history_image_tagging">Tagging images</string>
     <string name="clipboard_history_image_tagging_remaining">%1$d remaining</string>
+    <string name="clipboard_tag_model_downloading">Downloading tagging model</string>
+    <string name="clipboard_tag_model_progress">%1$s of %2$s</string>
+    <string name="clipboard_tag_model_waiting_for_wifi">Waiting for Wi-Fi to download the tagging model</string>
+    <string name="clipboard_tag_model_download_now">Download now</string>
+    <string name="clipboard_tag_model_offline">Turn off offline mode to download the tagging model</string>
+    <string name="clipboard_tag_model_failed">Couldn\'t download the tagging model</string>
     <string name="clipboard_history_tag_existing_images">Tag existing images (%1$d)</string>
     <string name="clipboard_tag_thumbnail">Tag thumbnail</string>
     <string name="clipboard_retag_thumbnail">Retag thumbnail</string>

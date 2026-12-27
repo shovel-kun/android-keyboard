@@ -14,7 +14,6 @@ import java.nio.channels.FileChannel
 internal const val ClipboardImageTagModelRevision =
     "wd-convnext-tagger-v3-mobile-e504d4ed-policy1"
 
-private const val ModelAssetPath = "image-tagger/model.quant.preproc.onnx"
 private const val LabelsAssetPath = "image-tagger/selected_tags.csv"
 private const val ModelOutputCount = 10_861
 private const val GeneralThreshold = 0.35f
@@ -77,12 +76,12 @@ internal interface ClipboardImageTagger : AutoCloseable {
     fun tag(file: File, attemptedAtEpochMs: Long): ClipboardImageTaggingResult
 }
 
-internal class OnnxClipboardImageTagger(context: Context) : ClipboardImageTagger {
+internal class OnnxClipboardImageTagger(context: Context, modelFile: File) : ClipboardImageTagger {
     private val environment = OrtEnvironment.getEnvironment()
     private val labels = context.assets.open(LabelsAssetPath).bufferedReader().use { reader ->
         parseClipboardImageTagLabels(reader.readText())
     }.also { require(it.size == ModelOutputCount) }
-    private val session = createSession(context)
+    private val session = createSession(modelFile)
 
     override fun tag(file: File, attemptedAtEpochMs: Long): ClipboardImageTaggingResult =
         try {
@@ -119,18 +118,9 @@ internal class OnnxClipboardImageTagger(context: Context) : ClipboardImageTagger
         session.close()
     }
 
-    private fun createSession(context: Context): OrtSession {
-        val descriptor = context.assets.openFd(ModelAssetPath)
-        val startOffset = descriptor.startOffset
-        val declaredLength = descriptor.declaredLength
-        val modelBuffer = descriptor.createInputStream().use { stream ->
-            stream.channel.use { channel ->
-                channel.map(
-                    FileChannel.MapMode.READ_ONLY,
-                    startOffset,
-                    declaredLength
-                )
-            }
+    private fun createSession(modelFile: File): OrtSession {
+        val modelBuffer = modelFile.inputStream().channel.use { channel ->
+            channel.map(FileChannel.MapMode.READ_ONLY, 0L, channel.size())
         }
         return OrtSession.SessionOptions().use { options ->
             options.registerCustomOpLibrary(OrtxPackage.getLibraryPath())

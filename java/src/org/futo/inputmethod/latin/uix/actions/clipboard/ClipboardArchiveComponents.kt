@@ -341,38 +341,97 @@ internal fun ClipboardArchiveBackfillStatus(
 @Composable
 internal fun ClipboardImageTaggingStatus(
     state: ClipboardImageTaggingState,
+    onDownloadModel: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    if(state.remainingCount > 0) {
-        Surface(
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            shape = RoundedCornerShape(8.dp),
-            modifier = modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-        ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = stringResource(R.string.clipboard_history_image_tagging),
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                    Text(
-                        text = stringResource(
-                            R.string.clipboard_history_image_tagging_remaining,
-                            state.remainingCount
-                        ),
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                }
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
+    if(state.remainingCount == 0) return
+    val model = state.model
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        shape = RoundedCornerShape(8.dp),
+        modifier = modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+    ) {
+        when(model) {
+            ClipboardImageTagModelState.Ready -> ClipboardImageTaggingProgress(
+                title = stringResource(R.string.clipboard_history_image_tagging),
+                detail = stringResource(
+                    R.string.clipboard_history_image_tagging_remaining,
+                    state.remainingCount
+                ),
+                progress = null
+            )
+            is ClipboardImageTagModelState.Downloading -> ClipboardImageTaggingProgress(
+                title = stringResource(R.string.clipboard_tag_model_downloading),
+                detail = stringResource(
+                    R.string.clipboard_tag_model_progress,
+                    formatClipboardStorageBytes(model.completedBytes),
+                    formatClipboardStorageBytes(model.totalBytes)
+                ),
+                progress = model.completedBytes.toFloat() / model.totalBytes
+            )
+            ClipboardImageTagModelState.WaitingForWifi -> ClipboardImageTagModelNotice(
+                text = stringResource(R.string.clipboard_tag_model_waiting_for_wifi),
+                action = stringResource(R.string.clipboard_tag_model_download_now),
+                onAction = onDownloadModel
+            )
+            ClipboardImageTagModelState.Offline -> ClipboardImageTagModelNotice(
+                text = stringResource(R.string.clipboard_tag_model_offline)
+            )
+            ClipboardImageTagModelState.Failed -> ClipboardImageTagModelNotice(
+                text = stringResource(R.string.clipboard_tag_model_failed),
+                action = stringResource(R.string.clipboard_history_archive_status_retry),
+                onAction = onDownloadModel
+            )
         }
+    }
+}
+
+@Composable
+private fun ClipboardImageTaggingProgress(title: String, detail: String, progress: Float?) {
+    Column(
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.weight(1f)
+            )
+            Text(text = detail, style = MaterialTheme.typography.labelSmall)
+        }
+        if(progress == null) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        } else {
+            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
+@Composable
+private fun ClipboardImageTagModelNotice(
+    text: String,
+    action: String? = null,
+    onAction: () -> Unit = {}
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .padding(start = 12.dp, end = if(action == null) 12.dp else 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.weight(1f)
+        )
+        if(action != null) TextButton(onClick = onAction) { Text(action) }
     }
 }
 
@@ -927,7 +986,20 @@ private fun ClipboardArchiveDeletePreview(hasClip: Boolean) {
 @Composable
 private fun ClipboardImageTaggingStatusPreview() {
     MaterialTheme {
-        ClipboardImageTaggingStatus(ClipboardImageTaggingState(remainingCount = 12))
+        Column {
+            listOf(
+                ClipboardImageTagModelState.Ready,
+                ClipboardImageTagModelState.Downloading(45_000_000L, 110_600_268L),
+                ClipboardImageTagModelState.WaitingForWifi,
+                ClipboardImageTagModelState.Offline,
+                ClipboardImageTagModelState.Failed
+            ).forEach { model ->
+                ClipboardImageTaggingStatus(
+                    state = ClipboardImageTaggingState(remainingCount = 12, model = model),
+                    onDownloadModel = {}
+                )
+            }
+        }
     }
 }
 

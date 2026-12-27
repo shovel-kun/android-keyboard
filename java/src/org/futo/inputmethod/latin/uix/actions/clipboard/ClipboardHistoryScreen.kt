@@ -649,9 +649,10 @@ private fun ClipboardBrowser(navController: NavHostController, manager: Clipboar
                     if(!clipsOnly && uiState.fetchMissingVisible && !selectionMode) {
                         ClipboardFetchMissingBar(manager = manager)
                     }
-                    if(activeMode == ClipboardHistoryContentMode.Archives && imageTaggingEnabled) {
+                    if(activeMode == ClipboardHistoryContentMode.Archives) {
                         ClipboardImageTaggingStatus(
-                            state = archiveActivitySnapshot.imageTaggingState
+                            state = archiveActivitySnapshot.imageTaggingState,
+                            onDownloadModel = manager::downloadImageTagModel
                         )
                     }
                     if(activeMode == ClipboardHistoryContentMode.Archives) {

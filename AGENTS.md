@@ -84,7 +84,7 @@ The `native/jni/` directory contains performance-critical code bridged via JNI:
 - UI uses Jetpack Compose with Material3, managed through `UixManager` and `DynamicThemeProvider`
 - Settings use DataStore preferences (not SharedPreferences)
 - Translations are filtered at build time via `translationsWithoutEngValues` in `build.gradle` - source strings live in `translations/` directories
-- `preBuild` depends on `updateLocales` (generates keyboard text strings from translations), `prepareImageTaggerModel`, and `prepareOcrModels`; `updateBundleResources` (downloads Play Store resource bundles into `java/res-bundle`) must be run manually
+- `preBuild` depends on `updateLocales` (generates keyboard text strings from translations) and `prepareOcrModels`; the image tagging model is not packaged, `ClipboardImageTagModel.kt` downloads it on first use; `updateBundleResources` (downloads Play Store resource bundles into `java/res-bundle`) must be run manually
 - Dictionary files are built from `.combined.gz` wordlists in `dictionaries/` and loaded as binary `.dict` files at runtime
 - Keyboard layouts are loaded from `java/assets/layouts/` (git submodule with `futo-keyboard-layouts` repo) - `LayoutEngine.kt` parses XML layout specs
 
