@@ -18,10 +18,12 @@ private val signedParameters = setOf(
 )
 private val clipboardUrlPattern = Regex("https?://[^\\s<>\"'`]+", RegexOption.IGNORE_CASE)
 private val htmlAmpersand = Regex("&(?:amp|#0*38|#x0*26);", RegexOption.IGNORE_CASE)
-private val twitterStatusPath = Regex("/[^/]+/status/[0-9]+/?")
+private val twitterStatusPath = Regex("/(?:[^/]+|i/web)/status/[0-9]+(?:/(?:photo|video)/[0-9]+)?/?")
 private val redditTrackingParameters = setOf("share_id", "share", "ref_source", "rdt")
-// Copied links carry s (share source) plus a per-copy token: t, or a since October 2026.
-private val twitterTrackingParameters = setOf("s", "t", "a", "share")
+// Since 24 December 2026, X picks the name of the per-copy token on post links at random
+// (Ob, EC, 2N, ...), so names can't be listed. The path alone identifies the post: drop
+// every parameter except these.
+private val twitterStatusKeptParameters = setOf("lang")
 private val closingBrackets = mapOf(')' to '(', ']' to '[', '}' to '{')
 
 internal data class ClipboardUrlReplacement(val range: IntRange, val text: String)
@@ -86,15 +88,15 @@ internal fun cleanClipboardUrl(url: String): String {
         host.isDomain("youtube.com") || host == "youtu.be" || host == "open.spotify.com" -> setOf("si")
         host.isDomain("instagram.com") -> setOf("igshid", "igsh")
         host.isDomain("reddit.com") -> redditTrackingParameters
-        // Mirror frontends serve the same status pages as twitter.com/x.com.
-        host in SupportedTwitterHosts &&
-            twitterStatusPath.matches(uri.path.orEmpty()) -> twitterTrackingParameters
         else -> emptySet()
     }
+    // Mirror frontends serve the same status pages as twitter.com/x.com.
+    val isTwitterStatus = host in SupportedTwitterHosts &&
+        twitterStatusPath.matches(uri.path.orEmpty())
     val kept = parameters.filterIndexed { index, _ ->
         val name = names[index]
         !(name.startsWith("utm_") || name.startsWith("mtm_") || name in trackingParameters ||
-            name in siteParameters)
+            name in siteParameters || (isTwitterStatus && name !in twitterStatusKeptParameters))
     }
     if(kept.size == parameters.size) return url
     // Splice the raw query instead of rebuilding the URI: retain encoding, duplicate
